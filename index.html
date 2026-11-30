@@ -88,6 +88,17 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
 .fa-trap{font-size:12px;margin-top:8px;background:rgba(212,117,106,.1);border:1px solid rgba(212,117,106,.25);color:#9a4a40;border-radius:8px;padding:6px 9px;line-height:1.45;}
 .fa-trap b{color:#7d3a32;}
 .card a{color:var(--verde-c);font-weight:600;}
+.filters.rolar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:-16px;margin-right:-16px;padding:0 16px;}
+.filters.rolar::-webkit-scrollbar{display:none;}
+.filters.rolar .fchip{white-space:nowrap;}
+.pergunta-pt{font-family:'Cormorant Garamond',serif;font-size:26px;color:var(--verde);line-height:1.2;margin:8px 0 6px;}
+.pergunta-es{display:flex;align-items:center;gap:8px;font-size:14px;font-style:italic;color:var(--texto-s);}
+.traducao{font-size:21px;line-height:1.7;color:var(--verde);margin:6px 0 4px;}
+.traducao .pal{cursor:pointer;border-radius:6px;padding:1px 2px;transition:background .15s;}
+.traducao .pal.on{background:var(--dourado-c);color:var(--texto);}
+.dif{background:var(--creme);border-radius:10px;padding:9px 11px;margin-top:8px;font-size:13px;line-height:1.45;display:flex;gap:8px;align-items:flex-start;}
+.dif b{color:var(--verde);}
+.carregando{color:var(--texto-s);font-size:13px;padding:10px 0;}
 .frase-acoes{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
 .res{font-size:14px;margin-top:10px;line-height:1.6;}
 .res .w{padding:1px 3px;border-radius:5px;}
@@ -149,11 +160,11 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
    CONSTANTES
    ============================================================ */
 const KEY = 'espanhol_v1';
-const CATS = ['Vocabulário','Expressão','Verbo','Gramática','Frase'];
+const CATS = ['Dia a dia','Vocabulário','Expressão','Verbo','Gramática','Frase'];
 // dias até a próxima revisão para cada nível (0 = nova ou errada)
 const INTERVALOS = [1,1,3,7,14,30,60];
 const NIVEL_MAX = INTERVALOS.length-1;
-const PAGES = [['caderno','Caderno'],['frases','Frases'],['falsos','Falsos amigos'],['revisar','Revisar'],['adicionar','+ Anotar'],['ajustes','Ajustes']];
+const PAGES = [['conversar','Conversar'],['caderno','Caderno'],['frases','Frases'],['falsos','Falsos amigos'],['revisar','Revisar'],['adicionar','+ Anotar'],['ajustes','Ajustes']];
 
 function dadosPadrao(){ return {versao:1, itens:[], frases:[], importadas:[], apagados:{}, config:{sentido:'es-pt'}}; }
 
@@ -313,7 +324,7 @@ const FALSOS = [
 /* ============================================================
    ESTADO
    ============================================================ */
-let D, page='caderno', ED=null, EDF=null, busca='', buscaFA='', filtroCat='todas', R=null;
+let D, page='conversar', ED=null, EDF=null, busca='', buscaFA='', filtroCat='todas', R=null;
 
 function uid(){ return Math.random().toString(36).slice(2,9); }
 function load(){
@@ -424,7 +435,7 @@ function ouvir(lang, btn, aoOuvir){
 function ditar(campo, lang, btn){
   const el=document.getElementById('f_'+campo);
   const base=el.value.trim();
-  ouvir(lang, btn, t=>{ el.value = base ? base+' '+t : t; });
+  ouvir(lang, btn, t=>{ el.value = base ? base+' '+t : t; el.dispatchEvent(new Event('input')); });
 }
 function micBtn(campo, lang){ return SR ? `<button type="button" class="ico mic" title="Falar" onclick="ditar('${campo}','${lang}',this)">🎤</button>` : ''; }
 function falarItem(id){ const i=item(id); if(i) falar(i.es); }
@@ -438,7 +449,7 @@ function render(){
   const due=paraHoje().length;
   document.getElementById('tabs').innerHTML = PAGES.map(([id,nm])=>`<button class="tab ${page===id?'active':''}" onclick="go('${id}')">${id==='adicionar'&&ED?'Editar':nm}${id==='revisar'&&due?`<span class="n">${due}</span>`:''}</button>`).join('');
   document.getElementById('hdrSum').textContent = textoTopo();
-  const fn={caderno:pgCaderno,frases:pgFrases,falsos:pgFalsos,revisar:pgRevisar,adicionar:pgAdicionar,ajustes:pgAjustes}[page];
+  const fn={conversar:pgConversar,caderno:pgCaderno,frases:pgFrases,falsos:pgFalsos,revisar:pgRevisar,adicionar:pgAdicionar,ajustes:pgAjustes}[page];
   document.getElementById('page').innerHTML=fn();
   if(page==='adicionar' && !ED) setTimeout(()=>{ const e=document.getElementById('f_es'); if(e && matchMedia('(hover:hover)').matches) e.focus(); },0);
 }
@@ -559,12 +570,13 @@ function excluirFrase(id){
   pedir(`Excluir “${frase(id).es}”?`,()=>{ D.frases=D.frases.filter(f=>f.id!==id); apagar(id); EDF=null; save(); render(); toast('Excluída'); },'Excluir');
 }
 // ouve a pessoa repetindo a frase e marca as palavras que reconheceu (verde) ou não (vermelho)
-function treinarFrase(id,btn){
-  const f=frase(id), res=document.getElementById('res_'+id);
+function treinarFrase(id,btn){ compararFala(frase(id).es, document.getElementById('res_'+id), btn); }
+// ouve a pessoa repetindo o texto e marca as palavras que reconheceu (verde) ou não (vermelho)
+function compararFala(texto,res,btn){
   ouvir('es-ES', btn, (t,final)=>{
     if(!final){ res.innerHTML=`<span class="muted">🎤 ${esc(t)}</span>`; return; }
     const ditas=limpa(t).split(' ');
-    const alvo=f.es.split(/\s+/).filter(w=>limpa(w));
+    const alvo=texto.split(/\s+/).filter(w=>limpa(w));
     const ok=alvo.map(w=>{ const k=ditas.indexOf(limpa(w)); if(k>=0) ditas.splice(k,1); return k>=0; });
     const marcadas=alvo.map((w,k)=>`<span class="w ${ok[k]?'ok':'no'}">${esc(w)}</span>`);
     const certas=ok.filter(Boolean).length;
@@ -572,6 +584,280 @@ function treinarFrase(id,btn){
       + marcadas.join(' ') + `<div class="muted" style="margin-top:4px">Você disse: “${esc(t)}”</div>`;
   });
 }
+
+/* ============================================================
+   PÁGINA: CONVERSAR
+   uma pergunta do dia a dia → resposta em português (falada ou escrita)
+   → tradução para o espanhol da Espanha, para ouvir e repetir
+   ============================================================ */
+const TEMAS = {chegada:'🛬 Chegada', casa:'🏨 Hotel e casa', comida:'☕ Comida', rotina:'🌅 Rotina', conversa:'👋 Conhecer pessoas',
+  compras:'🛒 Compras', transporte:'🚇 Transporte', saude:'🏥 Saúde e imprevistos', planos:'🌦️ Tempo e planos'};
+// [tema, pergunta em português, a mesma pergunta como um espanhol faria]
+const PERGUNTAS = [
+  ['chegada','Qual é o motivo da sua viagem?','¿Cuál es el motivo de su viaje?'],
+  ['chegada','Quanto tempo você vai ficar na Espanha?','¿Cuánto tiempo se va a quedar en España?'],
+  ['chegada','Onde você vai se hospedar?','¿Dónde se va a alojar?'],
+  ['chegada','Você tem algo a declarar?','¿Tiene algo que declarar?'],
+  ['chegada','Como você vai do aeroporto até o centro?','¿Cómo va a ir del aeropuerto al centro?'],
+  ['chegada','Você perdeu a sua mala. O que você diz no balcão da companhia aérea?','Ha perdido su maleta. ¿Qué dice en el mostrador de la aerolínea?'],
+  ['casa','Você tem reserva? Em nome de quem?','¿Tiene reserva? ¿A nombre de quién?'],
+  ['casa','Que tipo de quarto você prefere?','¿Qué tipo de habitación prefiere?'],
+  ['casa','Como é a casa onde você mora?','¿Cómo es la casa donde vives?'],
+  ['casa','Algo está quebrado no apartamento. Como você explica?','Algo está roto en el piso. ¿Cómo lo explicas?'],
+  ['casa','Como você pede a senha do wi-fi?','¿Cómo pides la contraseña del wifi?'],
+  ['casa','Que horas é o check-out?','¿A qué hora es la salida?'],
+  ['comida','O que você tomou no café da manhã hoje?','¿Qué has desayunado hoy?'],
+  ['comida','O que você gosta de comer?','¿Qué te gusta comer?'],
+  ['comida','O que você vai pedir no bar?','¿Qué vas a pedir en el bar?'],
+  ['comida','Você tem alguma alergia ou restrição alimentar?','¿Tienes alguna alergia o intolerancia alimentaria?'],
+  ['comida','Como você pede a conta?','¿Cómo pides la cuenta?'],
+  ['comida','Você prefere cozinhar ou comer fora?','¿Prefieres cocinar o comer fuera?'],
+  ['comida','O que você almoçou ontem?','¿Qué comiste ayer?'],
+  ['comida','Qual é a sua comida brasileira favorita? Como se faz?','¿Cuál es tu comida brasileña favorita? ¿Cómo se prepara?'],
+  ['rotina','Como foi o seu dia hoje?','¿Qué tal tu día hoy?'],
+  ['rotina','A que horas você acorda?','¿A qué hora te levantas?'],
+  ['rotina','O que você faz de manhã?','¿Qué haces por la mañana?'],
+  ['rotina','O que você fez ontem à noite?','¿Qué hiciste anoche?'],
+  ['rotina','O que você vai fazer amanhã?','¿Qué vas a hacer mañana?'],
+  ['rotina','Como você vai para o trabalho?','¿Cómo vas al trabajo?'],
+  ['rotina','O que você faz para relaxar?','¿Qué haces para relajarte?'],
+  ['rotina','O que você vai fazer no fim de semana?','¿Qué vas a hacer el fin de semana?'],
+  ['conversa','Como você se chama e de onde você é?','¿Cómo te llamas y de dónde eres?'],
+  ['conversa','Com o que você trabalha?','¿A qué te dedicas?'],
+  ['conversa','Fale um pouco sobre a sua família.','Háblame un poco de tu familia.'],
+  ['conversa','Por que você está aprendendo espanhol?','¿Por qué estás aprendiendo español?'],
+  ['conversa','Há quanto tempo você está na Espanha?','¿Cuánto tiempo llevas en España?'],
+  ['conversa','O que você mais gosta da Espanha?','¿Qué es lo que más te gusta de España?'],
+  ['conversa','O que você gosta de fazer no seu tempo livre?','¿Qué te gusta hacer en tu tiempo libre?'],
+  ['conversa','Como é a cidade onde você morava no Brasil?','¿Cómo es la ciudad donde vivías en Brasil?'],
+  ['compras','O que você precisa comprar no supermercado?','¿Qué tienes que comprar en el supermercado?'],
+  ['compras','Como você pede outro tamanho numa loja?','¿Cómo pides otra talla en una tienda?'],
+  ['compras','Você vai pagar com cartão ou em dinheiro?','¿Va a pagar con tarjeta o en efectivo?'],
+  ['compras','Está procurando alguma coisa?','¿Busca algo en concreto?'],
+  ['compras','Você quer trocar um produto. O que você diz?','Quiere cambiar un producto. ¿Qué dice?'],
+  ['transporte','Como você chega ao centro da cidade?','¿Cómo llegas al centro de la ciudad?'],
+  ['transporte','Como você pergunta onde fica a estação de metrô?','¿Cómo preguntas dónde está la estación de metro?'],
+  ['transporte','Você vai pegar um táxi, o metrô ou o ônibus?','¿Vas a coger un taxi, el metro o el autobús?'],
+  ['transporte','Como você compra uma passagem de trem?','¿Cómo compras un billete de tren?'],
+  ['transporte','Você se perdeu. Como pede ajuda na rua?','Te has perdido. ¿Cómo pides ayuda en la calle?'],
+  ['saude','Como você está se sentindo hoje?','¿Cómo te encuentras hoy?'],
+  ['saude','O que está doendo?','¿Qué te duele?'],
+  ['saude','Como você explica na farmácia que está com dor de cabeça?','¿Cómo explicas en la farmacia que te duele la cabeza?'],
+  ['saude','Você precisa marcar uma consulta médica. O que você diz?','Necesitas pedir cita con el médico. ¿Qué dices?'],
+  ['saude','Você perdeu os documentos. Como pede ajuda?','Has perdido la documentación. ¿Cómo pides ayuda?'],
+  ['planos','Como está o tempo hoje?','¿Qué tiempo hace hoy?'],
+  ['planos','Qual é a sua estação do ano favorita? Por quê?','¿Cuál es tu estación del año favorita? ¿Por qué?'],
+  ['planos','Que lugares você quer conhecer na Espanha?','¿Qué sitios quieres conocer en España?'],
+  ['planos','O que você fez nas últimas férias?','¿Qué hiciste en tus últimas vacaciones?'],
+  ['planos','Qual é o seu plano para o próximo ano?','¿Qué planes tienes para el año que viene?'],
+].map(([tema,pt,es],k)=>({k,tema,pt,es}));
+
+let CV = {tema:'todos', k:null, resp:'', es:'', difs:[], sel:[], carregando:false, motor:'', guardada:false, recentes:[]};
+
+function sortearPergunta(){
+  const lista=PERGUNTAS.filter(q=>CV.tema==='todos'||q.tema===CV.tema);
+  let opcoes=lista.filter(q=>q.k!==CV.k && !CV.recentes.includes(q.k));
+  if(!opcoes.length) opcoes=lista.filter(q=>q.k!==CV.k);
+  if(!opcoes.length) opcoes=lista;
+  const q=opcoes[Math.floor(Math.random()*opcoes.length)];
+  CV.recentes=[q.k,...CV.recentes].slice(0,Math.min(8,Math.floor(lista.length/2)));
+  Object.assign(CV,{k:q.k, resp:'', es:'', difs:[], sel:[], guardada:false});
+}
+function outraPergunta(){ sortearPergunta(); render(); }
+function setTema(t){ CV.tema=t; sortearPergunta(); render(); }
+
+function pgConversar(){
+  if(CV.k===null) sortearPergunta();
+  const q=PERGUNTAS[CV.k];
+  let h=`<div class="sec-t">Conversar</div>
+  <div class="sec-s">Responda em português, falando ou escrevendo, como responderia no dia a dia. Eu traduzo para o espanhol da Espanha para você ouvir e repetir. Toque nas palavras que quiser guardar e mande para a revisão.</div>
+  <div class="filters rolar">${['todos',...Object.keys(TEMAS)].map(t=>`<button class="fchip ${CV.tema===t?'active':''}" onclick="setTema('${t}')">${t==='todos'?'Todos':TEMAS[t]}</button>`).join('')}</div>
+  <div class="card white">
+    <span class="chip">${TEMAS[q.tema]}</span>
+    <div class="pergunta-pt">${esc(q.pt)}</div>
+    <div class="pergunta-es"><button class="ico play" onclick="falar(PERGUNTAS[${q.k}].es,false,this)" title="Ouvir a pergunta em espanhol">🔊</button><span>${esc(q.es)}</span></div>
+    <div class="row" style="margin-top:12px"><button class="btn sec sm" onclick="outraPergunta()">↻ Outra pergunta</button></div>
+  </div>
+  <div class="card white">
+    <label class="lbl">Sua resposta em português</label>
+    <div class="campo"><textarea class="inp" id="f_resp" placeholder="Toque no 🎤 e responda falando…" oninput="CV.resp=this.value">${esc(CV.resp)}</textarea>${micBtn('resp','pt-BR')}</div>
+    <div class="row" style="margin-top:12px"><button class="btn" onclick="traduzirResposta()" ${CV.carregando?'disabled':''}>${CV.carregando?'Traduzindo…':'Traduzir para o espanhol'}</button></div>
+  </div>`;
+  if(CV.carregando) h+=`<div class="carregando">🇪🇸 Traduzindo…</div>`;
+  if(CV.es && !CV.carregando) h+=resultadoHtml();
+  return h;
+}
+function resultadoHtml(){
+  const palavras=CV.es.split(/\s+/).filter(Boolean);
+  const exprs=expressoesSelecionadas();
+  return `<div class="card white">
+    <label class="lbl">Em espanhol (Espanha)${CV.motor==='claude'?' · tradução da Claude':''}</label>
+    <div class="traducao">${palavras.map((w,i)=>`<span class="pal ${CV.sel.includes(i)?'on':''}" onclick="selPalavra(${i})">${esc(w)}</span>`).join(' ')}</div>
+    <div class="frase-acoes">
+      <button class="btn sm play" onclick="falar(CV.es,false,this)">▶ Ouvir</button>
+      <button class="btn sec sm play" onclick="falar(CV.es,true,this)">🐢 Devagar</button>
+      ${SR?`<button class="btn sec sm mic" onclick="compararFala(CV.es,document.getElementById('res_conv'),this)">🎤 Repetir</button>`:''}
+    </div>
+    <div class="res" id="res_conv"></div>
+    <div class="muted" style="margin-top:12px">${exprs.length
+      ? `Selecionado: ${exprs.map(e=>`<b>${esc(e)}</b>`).join(' · ')}`
+      : 'Toque nas palavras que quiser revisar depois (pode marcar uma expressão inteira).'}</div>
+    <div class="row wrap" style="margin-top:10px">
+      ${exprs.length?`<button class="btn" onclick="mandarParaRevisao()">📥 Mandar para a revisão</button><button class="btn sec sm" onclick="CV.sel=[];render()">Limpar</button>`:''}
+      <button class="btn sec" style="margin-left:auto" onclick="guardarFraseConversa()" ${CV.guardada?'disabled':''}>${CV.guardada?'✓ Nas minhas frases':'⭐ Guardar nas frases'}</button>
+    </div>
+    ${CV.difs.length?`<label class="lbl" style="margin-top:16px">💡 Repare nestas diferenças</label>`+CV.difs.map((d,k)=>`<div class="dif">
+      <div style="flex:1"><b>${esc(d.es)}</b> = ${esc(d.pt)}<div class="muted" style="margin-top:2px">${esc(d.nota)}</div></div>
+      ${noCaderno(d.es)?'<span class="muted">✓</span>':`<button class="btn sec sm" onclick="difParaRevisao(${k})">+ Revisão</button>`}
+    </div>`).join(''):''}
+  </div>`;
+}
+function selPalavra(i){
+  CV.sel = CV.sel.includes(i) ? CV.sel.filter(x=>x!==i) : [...CV.sel,i].sort((a,b)=>a-b);
+  render();
+}
+// palavras vizinhas selecionadas viram uma expressão só
+function expressoesSelecionadas(){
+  const palavras=CV.es.split(/\s+/).filter(Boolean), grupos=[];
+  CV.sel.forEach(i=>{ const g=grupos[grupos.length-1]; if(g && g[g.length-1]===i-1) g.push(i); else grupos.push([i]); });
+  return grupos.map(g=>g.map(i=>palavras[i]).join(' ').replace(/^[¿¡"“(]+|[.,;:!?"”)]+$/g,'')).filter(Boolean);
+}
+async function traduzirResposta(){
+  const el=document.getElementById('f_resp'); if(el) CV.resp=el.value;
+  const texto=CV.resp.trim();
+  if(!texto){ toast('Responda primeiro: toque no 🎤 ou escreva'); return; }
+  const q=PERGUNTAS[CV.k];
+  CV.carregando=true; render();
+  try{
+    const r=await traduzirParaEspanhol(texto, q);
+    Object.assign(CV,{es:r.texto, difs:r.diferencas||[], motor:r.motor, sel:[], guardada:false});
+  }catch(e){
+    toast(e.message||'Não consegui traduzir agora');
+  }finally{
+    CV.carregando=false; render();
+  }
+}
+async function mandarParaRevisao(){
+  const exprs=expressoesSelecionadas().filter(e=>!noCaderno(e));
+  if(!exprs.length){ toast('Isso já está no seu caderno ✓'); CV.sel=[]; render(); return; }
+  toast('Buscando o significado…');
+  let sig=[];
+  try{ sig=await significados(exprs, CV.es); }catch(e){ sig=exprs.map(()=>''); }
+  _revisao={exprs, sig};
+  document.getElementById('modal').innerHTML=`<div class="modal-bg" onclick="if(event.target===this)fecharModal()"><div class="modal">
+    <p><b>Mandar para a revisão</b><br><span class="muted">Confira o significado em português (dá para corrigir):</span></p>
+    ${exprs.map((e,k)=>`<label class="lbl">${esc(e)}</label><input class="inp" id="rv_${k}" value="${esc(sig[k]||'')}" placeholder="significado em português">`).join('')}
+    <div class="row"><button class="btn sec" onclick="fecharModal()">Cancelar</button><button class="btn" onclick="confirmarRevisao()">Mandar</button></div>
+  </div></div>`;
+}
+let _revisao=null;
+function confirmarRevisao(){
+  const q=PERGUNTAS[CV.k];
+  _revisao.exprs.forEach((e,k)=>{
+    const pt=document.getElementById('rv_'+k).value.trim()||'?';
+    D.itens.push(novoItem(e, pt, CV.es, 'Da conversa: '+q.pt, 'Dia a dia'));
+  });
+  const n=_revisao.exprs.length; _revisao=null;
+  save(); fecharModal(); CV.sel=[]; render();
+  toast(n>1 ? `${n} expressões foram para a revisão ✓` : 'Foi para a revisão ✓');
+}
+function difParaRevisao(k){
+  const d=CV.difs[k];
+  D.itens.push(novoItem(d.es, d.pt, CV.es, d.nota, 'Dia a dia')); save(); render();
+  toast('Foi para a revisão ✓');
+}
+function guardarFraseConversa(){
+  D.frases.push({id:uid(), es:CV.es, pt:CV.resp.trim(), criado:agora(), atualizado:agora()});
+  CV.guardada=true; save(); render(); toast('Guardada na aba Frases ⭐');
+}
+
+/* ============================================================
+   TRADUÇÃO
+   grátis (MyMemory) por padrão; com uma chave da Claude, a tradução
+   fica mais natural e vem com as diferenças explicadas
+   ============================================================ */
+const CLAUDE_MODELO = 'claude-opus-5-5';
+function chaveClaude(){ try{ return localStorage.getItem(KEY+'_claude')||''; }catch(e){ return ''; } }
+let _claude=null;
+async function clienteClaude(){
+  const key=chaveClaude();
+  if(!_claude || _claude.key!==key){
+    const m=await import('./claude-sdk.js');
+    _claude={key, m, client:new m.Anthropic({apiKey:key, dangerouslyAllowBrowser:true})};
+  }
+  return _claude;
+}
+function erroClaude(e, m){
+  if(e instanceof m.Anthropic.AuthenticationError) return 'A chave da Claude não funcionou. Confira em Ajustes.';
+  if(e instanceof m.Anthropic.PermissionDeniedError) return 'A chave da Claude não tem permissão. Confira em Ajustes.';
+  if(e instanceof m.Anthropic.RateLimitError) return 'Muitos pedidos seguidos à Claude. Espere um pouco.';
+  if(e instanceof m.Anthropic.BadRequestError) return 'A Claude recusou o pedido: '+e.message;
+  if(e instanceof m.Anthropic.APIConnectionError) return 'Sem conexão com a Claude.';
+  if(e instanceof m.Anthropic.APIError) return 'A Claude deu erro ('+e.status+').';
+  return e.message||'Erro na Claude';
+}
+async function perguntarClaude(system, texto, schema){
+  const {m, client}=await clienteClaude();
+  try{
+    const r=await client.beta.messages.parse({
+      model:CLAUDE_MODELO, max_tokens:16000,
+      betas:['server-side-fallback-2026-07-01'], fallbacks:'default',
+      output_config:{effort:'low', format:m.jsonSchemaOutputFormat(schema)},
+      system, messages:[{role:'user', content:texto}],
+    });
+    if(r.stop_reason==='refusal' || !r.parsed_output) throw new Error('A Claude não conseguiu traduzir isso.');
+    return r.parsed_output;
+  }catch(e){ throw new Error(erroClaude(e, m)); }
+}
+const SISTEMA_TRADUCAO = `Você ajuda uma brasileira a aprender o espanhol que se fala na Espanha, para usar quando chegar lá. Ela responde em português do Brasil a uma pergunta do dia a dia.
+Traduza a resposta dela para o espanhol peninsular (Espanha), do jeito natural que um espanhol diria numa conversa: vocabulário da Espanha (coche, móvil, ordenador, zumo, coger…), tú no informal e usted quando a pergunta usar usted. Mantenha o sentido e o tom da resposta; se ela errou algo em português, traduza o que ela quis dizer.
+Em "diferencas", aponte até 4 palavras ou expressões da sua tradução que uma brasileira não adivinharia: falsos amigos, palavras típicas da Espanha, construções diferentes do português. Em cada uma: "es" exatamente como aparece na tradução, "pt" o significado em português e "nota" uma frase curta em português explicando a diferença. Se não houver nada que valha comentar, devolva a lista vazia.`;
+const SISTEMA_SIGNIFICADO = `Dê o significado em português do Brasil de cada palavra ou expressão em espanhol, no sentido em que ela aparece na frase. Responda curto, só o significado, na mesma ordem.`;
+
+async function traduzirParaEspanhol(texto, q){
+  if(chaveClaude()){
+    try{
+      const r=await perguntarClaude(SISTEMA_TRADUCAO, `Pergunta: ${q.pt} (${q.es})\nResposta dela: ${texto}`, {
+        type:'object', additionalProperties:false, required:['traducao','diferencas'],
+        properties:{
+          traducao:{type:'string'},
+          diferencas:{type:'array', items:{type:'object', additionalProperties:false, required:['es','pt','nota'],
+            properties:{es:{type:'string'}, pt:{type:'string'}, nota:{type:'string'}}}},
+        }});
+      return {texto:r.traducao.trim(), diferencas:r.diferencas, motor:'claude'};
+    }catch(e){
+      toast(e.message+' Usei a tradução grátis.');
+    }
+  }
+  return {texto:await traduzirGratis(texto,'pt-BR','es-ES'), diferencas:[], motor:'gratis'};
+}
+async function significados(exprs, frase){
+  if(chaveClaude()){
+    try{
+      const r=await perguntarClaude(SISTEMA_SIGNIFICADO, `Frase: ${frase}\nPalavras ou expressões:\n${exprs.map(e=>'- '+e).join('\n')}`, {
+        type:'object', additionalProperties:false, required:['significados'],
+        properties:{significados:{type:'array', items:{type:'string'}}}});
+      if(r.significados.length===exprs.length) return r.significados;
+    }catch(e){}
+  }
+  return Promise.all(exprs.map(e=>traduzirGratis(e,'es-ES','pt-BR').catch(()=>'')));
+}
+// MyMemory: gratuito, sem conta; aceita até ~500 caracteres por pedido, então frases longas vão em partes
+async function traduzirGratis(texto, de, para){
+  const partes=texto.match(/[^.!?…]+[.!?…]*\s*/g)||[texto], blocos=[];
+  partes.forEach(p=>{ const u=blocos[blocos.length-1]; if(u && (u+p).length<450) blocos[blocos.length-1]=u+p; else blocos.push(p); });
+  const out=[];
+  for(const b of blocos){
+    let r;
+    try{ r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(b.trim())}&langpair=${de}|${para}`); }
+    catch(e){ throw new Error(navigator.onLine?'O tradutor grátis não respondeu. Tente de novo.':'Sem internet para traduzir.'); }
+    const j=await r.json().catch(()=>null);
+    if(!j || j.responseStatus!==200 || !j.responseData) throw new Error(j && j.quotaFinished ? 'O tradutor grátis chegou ao limite de hoje. Tente amanhã ou use a Claude (Ajustes).' : 'O tradutor grátis não conseguiu traduzir.');
+    out.push(desescapar(j.responseData.translatedText));
+  }
+  return out.join(' ').replace(/\s+/g,' ').trim();
+}
+function desescapar(t){ const el=document.createElement('textarea'); el.innerHTML=t; return el.value; }
 
 /* ============================================================
    PÁGINA: FALSOS AMIGOS
@@ -920,7 +1206,22 @@ function pgAjustes(){
     <input class="inp" id="f_token" placeholder="ghp_…" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="row" style="margin-top:10px"><button class="btn" id="btnConectar" onclick="conectarSync()">Conectar</button></div>
   </div>`;
-  return `<div class="sec-t">Computador e celular</div>${sync}
+  const ck=chaveClaude();
+  const traducao = `<div class="card">
+    <div class="muted" style="line-height:1.6;margin-bottom:10px">A aba <b>Conversar</b> usa um tradutor <b>grátis</b>, que funciona sem configurar nada, mas às vezes traduz ao pé da letra.
+    Com uma chave da <b>Claude</b>, a tradução sai como um espanhol falaria e vem com as diferenças explicadas. Ela é paga por uso: cada tradução custa menos de 1 centavo de dólar.</div>
+    ${ck ? `<div style="font-size:14px;margin-bottom:10px">✓ Usando a Claude neste aparelho (chave terminada em …${esc(ck.slice(-4))})</div>
+      <button class="btn sec" onclick="removerChaveClaude()">Voltar para o tradutor grátis</button>`
+    : `<ol class="muted" style="margin:0 0 12px 18px;line-height:1.7">
+      <li>Crie uma conta em <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a> e coloque créditos em <b>Billing</b> (US$ 5 duram bastante).</li>
+      <li>Em <b>API Keys</b>, clique em <b>Create Key</b> e copie a chave (começa com <b>sk-ant-</b>).</li>
+      <li>Cole aqui. A chave fica só neste aparelho; repita no outro.</li>
+    </ol>
+    <input class="inp" id="f_claude" placeholder="sk-ant-…" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="salvarChaveClaude()">Usar a Claude</button></div>`}
+  </div>`;
+  return `<div class="sec-t">Tradução da conversa</div>${traducao}
+  <div class="sec-t" style="margin-top:22px">Computador e celular</div>${sync}
   <div class="sec-t" style="margin-top:22px">Backup</div>
   <div class="card">
     <div class="muted" style="margin-bottom:10px">As anotações ficam salvas neste navegador. Copie o backup para guardar ou levar para outro aparelho.</div>
@@ -930,6 +1231,15 @@ function pgAjustes(){
   </div>
   <div class="sec-t" style="margin-top:22px">Como funciona a revisão</div>
   <div class="card"><div class="muted" style="line-height:1.6">Cada anotação nova entra na revisão do mesmo dia. Quando você acerta, ela sobe de nível e volta cada vez mais espaçada: <b>1, 3, 7, 14, 30 e 60 dias</b>. Se errar, ela volta para o começo e reaparece amanhã. Assim você revisa mais o que ainda não fixou.</div></div>`;
+}
+function salvarChaveClaude(){
+  const k=document.getElementById('f_claude').value.trim();
+  if(!/^sk-ant-/.test(k)){ toast('A chave começa com sk-ant-'); return; }
+  try{ localStorage.setItem(KEY+'_claude',k); }catch(e){}
+  _claude=null; render(); toast('Tradução com a Claude ligada ✓');
+}
+function removerChaveClaude(){
+  pedir('Parar de usar a Claude neste aparelho? A chave sai daqui (ela continua valendo na sua conta da Anthropic).',()=>{ try{ localStorage.removeItem(KEY+'_claude'); }catch(e){} _claude=null; render(); },'Parar');
 }
 function copiarTexto(){
   if(!D.itens.length){ toast('O caderno está vazio'); return; }
