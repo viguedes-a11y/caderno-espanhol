@@ -174,7 +174,7 @@ const INTERVALOS = [1,1,3,7,14,30,60];
 const NIVEL_MAX = INTERVALOS.length-1;
 const PAGES = [['conversar','Conversar'],['caderno','Caderno'],['frases','Frases'],['falsos','Falsos amigos'],['revisar','Revisar'],['adicionar','+ Anotar'],['ajustes','Ajustes']];
 
-function dadosPadrao(){ return {versao:1, itens:[], frases:[], importadas:[], apagados:{}, config:{sentido:'es-pt'}}; }
+function dadosPadrao(){ return {versao:1, itens:[], frases:[], perguntas:[], importadas:[], apagados:{}, config:{sentido:'es-pt'}}; }
 
 /* ============================================================
    ANOTAÇÕES DITADAS NO CHAT
@@ -342,6 +342,7 @@ function load(){
   }catch(e){ D = dadosPadrao(); }
   D.config = Object.assign(dadosPadrao().config, D.config||{});
   D.frases = D.frases||[];
+  D.perguntas = D.perguntas||[];
   D.importadas = D.importadas||[];
   D.apagados = D.apagados||{};
   // as que vêm prontas ficam com carimbo '0': qualquer edição ou exclusão feita em outro aparelho vence
@@ -637,7 +638,7 @@ function pgFrases(){
     </div>
   </div>` : `<div class="item">
     <div class="item-top">
-      <div style="flex:1;min-width:0"><div class="es">${esc(f.es)}</div>${f.pt?`<div class="pt">${esc(f.pt)}</div>`:''}</div>
+      <div style="flex:1;min-width:0"><div class="es">${esc(f.es)}</div>${f.pt?`<div class="pt">${esc(f.pt)}</div>`:''}${f.pergunta?`<div class="muted" style="margin-top:4px">💬 ${esc(f.pergunta)}</div>`:''}</div>
       <button class="ico" onclick="editarFrase('${f.id}')" title="Editar">✎</button>
       <button class="ico" onclick="excluirFrase('${f.id}')" title="Excluir">🗑</button>
     </div>
@@ -761,43 +762,122 @@ const PERGUNTAS = [
   ['planos','Que lugares você quer conhecer na Espanha?','¿Qué sitios quieres conocer en España?'],
   ['planos','O que você fez nas últimas férias?','¿Qué hiciste en tus últimas vacaciones?'],
   ['planos','Qual é o seu plano para o próximo ano?','¿Qué planes tienes para el año que viene?'],
-].map(([tema,pt,es],k)=>({k,tema,pt,es}));
+].map(([tema,pt,es],k)=>({id:'b'+k,tema,pt,es}));
 
-let CV = {tema:'todos', k:null, resp:'', es:'', difs:[], sel:[], carregando:false, motor:'', guardada:false, recentes:[]};
+// as perguntas que vêm com o app + as que a pessoa cadastrou
+function todasPerguntas(){ return [...PERGUNTAS, ...D.perguntas.map(q=>Object.assign({minha:true},q))]; }
+function pergunta(id){ return todasPerguntas().find(q=>q.id===id); }
+
+// a conversa em andamento fica guardada neste aparelho, para não sumir ao fechar o app
+let CV = Object.assign({tema:'todos', qid:null, resp:'', es:'', difs:[], motor:'', fraseId:null, recentes:[]}, lerConversa(), {sel:[], carregando:false, editando:null});
+function lerConversa(){ try{ return JSON.parse(localStorage.getItem(KEY+'_conv'))||{}; }catch(e){ return {}; } }
+function salvarConversa(){
+  const {tema,qid,resp,es,difs,motor,fraseId,recentes}=CV;
+  try{ localStorage.setItem(KEY+'_conv', JSON.stringify({tema,qid,resp,es,difs,motor,fraseId,recentes})); }catch(e){}
+}
 
 function sortearPergunta(){
   if(PL && PL.id==='conv') pararLeitor(false);
-  const lista=PERGUNTAS.filter(q=>CV.tema==='todos'||q.tema===CV.tema);
-  let opcoes=lista.filter(q=>q.k!==CV.k && !CV.recentes.includes(q.k));
-  if(!opcoes.length) opcoes=lista.filter(q=>q.k!==CV.k);
-  if(!opcoes.length) opcoes=lista;
-  const q=opcoes[Math.floor(Math.random()*opcoes.length)];
-  CV.recentes=[q.k,...CV.recentes].slice(0,Math.min(8,Math.floor(lista.length/2)));
-  Object.assign(CV,{k:q.k, resp:'', es:'', difs:[], sel:[], guardada:false});
+  const lista=todasPerguntas().filter(q=>CV.tema==='todos' || (CV.tema==='minhas' ? q.minha : q.tema===CV.tema));
+  Object.assign(CV,{qid:null, resp:'', es:'', difs:[], sel:[], motor:'', fraseId:null});
+  if(lista.length){
+    let opcoes=lista.filter(q=>q.id!==CV.ultima && !CV.recentes.includes(q.id));
+    if(!opcoes.length) opcoes=lista.filter(q=>q.id!==CV.ultima);
+    if(!opcoes.length) opcoes=lista;
+    const q=opcoes[Math.floor(Math.random()*opcoes.length)];
+    CV.recentes=[q.id,...CV.recentes].slice(0,Math.min(8,Math.floor(lista.length/2)));
+    CV.qid=CV.ultima=q.id;
+  }
+  salvarConversa();
 }
 function outraPergunta(){ sortearPergunta(); render(); }
 function setTema(t){ CV.tema=t; sortearPergunta(); render(); }
 
 function pgConversar(){
-  if(CV.k===null) sortearPergunta();
-  const q=PERGUNTAS[CV.k];
+  if(!pergunta(CV.qid)) sortearPergunta();
+  const q=pergunta(CV.qid);
   let h=`<div class="sec-t">Conversar</div>
   <div class="sec-s">Responda em português, falando ou escrevendo, como responderia no dia a dia. Eu traduzo para o espanhol da Espanha para você ouvir e repetir. Toque nas palavras que quiser guardar e mande para a revisão.</div>
-  <div class="filters rolar">${['todos',...Object.keys(TEMAS)].map(t=>`<button class="fchip ${CV.tema===t?'active':''}" onclick="setTema('${t}')">${t==='todos'?'Todos':TEMAS[t]}</button>`).join('')}</div>
-  <div class="card white">
-    <span class="chip">${TEMAS[q.tema]}</span>
+  <div class="filters rolar">${['todos','minhas',...Object.keys(TEMAS)].map(t=>`<button class="fchip ${CV.tema===t?'active':''}" onclick="setTema('${t}')">${t==='todos'?'Todos':t==='minhas'?`⭐ Minhas (${D.perguntas.length})`:TEMAS[t]}</button>`).join('')}</div>`;
+  if(CV.editando) return h+formPerguntaHtml();
+  if(!q) return h+`<div class="empty">Você ainda não cadastrou perguntas.<br><br><button class="btn" onclick="novaPergunta()">+ Cadastrar uma pergunta</button></div>`;
+  h+=`<div class="card white">
+    <div class="row"><span class="chip">${q.minha?'⭐ ':''}${TEMAS[q.tema]||'Minha pergunta'}</span>
+      ${q.minha?`<button class="ico" style="margin-left:auto" onclick="editarPergunta('${q.id}')" title="Editar pergunta">✎</button><button class="ico" onclick="excluirPergunta('${q.id}')" title="Excluir pergunta">🗑</button>`:''}</div>
     <div class="pergunta-pt">${esc(q.pt)}</div>
-    <div class="pergunta-es"><button class="ico play" onclick="falar(PERGUNTAS[${q.k}].es,false,this)" title="Ouvir a pergunta em espanhol">🔊</button><span>${esc(q.es)}</span></div>
-    <div class="row" style="margin-top:12px"><button class="btn sec sm" onclick="outraPergunta()">↻ Outra pergunta</button></div>
+    ${q.es?`<div class="pergunta-es"><button class="ico" onclick="falar(pergunta('${q.id}').es)" title="Ouvir a pergunta em espanhol">🔊</button><span>${esc(q.es)}</span></div>`:''}
+    <div class="row wrap" style="margin-top:12px"><button class="btn sec sm" onclick="outraPergunta()">↻ Outra pergunta</button><button class="btn sec sm" onclick="novaPergunta()">+ Nova pergunta</button></div>
   </div>
   <div class="card white">
     <label class="lbl">Sua resposta em português</label>
-    <div class="campo"><textarea class="inp" id="f_resp" placeholder="Toque no 🎤 e responda falando…" oninput="CV.resp=this.value">${esc(CV.resp)}</textarea>${micBtn('resp','pt-BR')}</div>
+    <div class="campo"><textarea class="inp" id="f_resp" placeholder="Toque no 🎤 e responda falando…" oninput="CV.resp=this.value;salvarConversa()">${esc(CV.resp)}</textarea>${micBtn('resp','pt-BR')}</div>
     <div class="row" style="margin-top:12px"><button class="btn" onclick="traduzirResposta()" ${CV.carregando?'disabled':''}>${CV.carregando?'Traduzindo…':'Traduzir para o espanhol'}</button></div>
   </div>`;
   if(CV.carregando) h+=`<div class="carregando">🇪🇸 Traduzindo…</div>`;
   if(CV.es && !CV.carregando) h+=resultadoHtml();
   return h;
+}
+
+/* cadastro das perguntas da pessoa */
+function formPerguntaHtml(){
+  const q = CV.editando==='nova' ? {pt:'',es:'',tema:''} : D.perguntas.find(x=>x.id===CV.editando)||{pt:'',es:'',tema:''};
+  return `<div class="card white">
+    <div class="sec-t" style="margin:0 0 4px">${CV.editando==='nova'?'Nova pergunta':'Editar pergunta'}</div>
+    <label class="lbl">Pergunta em português</label>
+    <div class="campo"><textarea class="inp" id="f_qpt" placeholder="ex.: Como é o seu bairro em Valência?" onfocus="ultimo=this">${esc(q.pt)}</textarea>${micBtn('qpt','pt-BR')}</div>
+    <label class="lbl">Em espanhol (opcional: se deixar vazio, eu traduzo)</label>
+    <div class="campo"><input class="inp" id="f_qes" value="${esc(q.es)}" placeholder="ex.: ¿Cómo es tu barrio en Valencia?" onfocus="ultimo=this">${micBtn('qes','es-ES')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sec sm" id="btnTraduzirQ" onclick="preencherTraducaoPergunta()">🇪🇸 Traduzir agora</button></div>
+    ${acentosHtml()}
+    <label class="lbl">Tema</label>
+    <div class="filters" style="margin:0" id="f_qtema">${Object.entries(TEMAS).map(([k,nm])=>`<button type="button" class="fchip ${q.tema===k?'active':''}" data-tema="${k}" onclick="escolherTema(this)">${nm}</button>`).join('')}</div>
+    <div class="row wrap" style="margin-top:16px">
+      <button class="btn" id="btnSalvarQ" onclick="salvarPergunta()">Salvar pergunta</button>
+      <button class="btn sec" onclick="CV.editando=null;render()">Cancelar</button>
+    </div>
+  </div>`;
+}
+function novaPergunta(){ CV.editando='nova'; render(); }
+function editarPergunta(id){ CV.editando=id; render(); }
+function escolherTema(btn){
+  const on=btn.classList.contains('active');
+  document.querySelectorAll('#f_qtema .fchip').forEach(b=>b.classList.remove('active'));
+  if(!on) btn.classList.add('active');
+}
+async function preencherTraducaoPergunta(){
+  const pt=document.getElementById('f_qpt').value.trim();
+  if(!pt){ toast('Escreva a pergunta em português primeiro'); return; }
+  const btn=document.getElementById('btnTraduzirQ'); btn.disabled=true; btn.textContent='Traduzindo…';
+  try{ document.getElementById('f_qes').value=await traduzirPergunta(pt); }
+  catch(e){ toast(e.message||'Não consegui traduzir agora'); }
+  finally{ btn.disabled=false; btn.textContent='🇪🇸 Traduzir agora'; }
+}
+async function salvarPergunta(){
+  const pt=document.getElementById('f_qpt').value.trim();
+  let es=document.getElementById('f_qes').value.trim();
+  const sel=document.querySelector('#f_qtema .fchip.active'), tema=sel?sel.dataset.tema:'';
+  if(!pt){ toast('Escreva ou dite a pergunta em português'); return; }
+  if(!es){
+    const btn=document.getElementById('btnSalvarQ'); btn.disabled=true; btn.textContent='Traduzindo…';
+    try{ es=await traduzirPergunta(pt); }catch(e){ toast('Salvei sem a tradução: '+(e.message||'tradutor indisponível')); }
+  }
+  if(CV.editando==='nova'){
+    const q={id:uid(), pt, es, tema, criado:agora(), atualizado:agora()};
+    D.perguntas.push(q);
+    Object.assign(CV,{qid:q.id, ultima:q.id, resp:'', es:'', difs:[], sel:[], motor:'', fraseId:null});
+    toast('Pergunta cadastrada ⭐');
+  }else{
+    Object.assign(D.perguntas.find(x=>x.id===CV.editando),{pt, es, tema, atualizado:agora()});
+    toast('Pergunta atualizada ✓');
+  }
+  CV.editando=null; save(); salvarConversa(); render();
+}
+function excluirPergunta(id){
+  pedir(`Excluir a pergunta “${pergunta(id).pt}”?`,()=>{
+    D.perguntas=D.perguntas.filter(q=>q.id!==id); apagar(id); save();
+    if(CV.qid===id) sortearPergunta();
+    render(); toast('Pergunta excluída');
+  },'Excluir');
 }
 function resultadoHtml(){
   const palavras=CV.es.split(/\s+/).filter(Boolean);
@@ -816,7 +896,7 @@ function resultadoHtml(){
       : 'Toque nas palavras que quiser revisar depois (pode marcar uma expressão inteira).'}</div>
     <div class="row wrap" style="margin-top:10px">
       ${exprs.length?`<button class="btn" onclick="mandarParaRevisao()">📥 Mandar para a revisão</button><button class="btn sec sm" onclick="CV.sel=[];render()">Limpar</button>`:''}
-      <button class="btn sec" style="margin-left:auto" onclick="guardarFraseConversa()" ${CV.guardada?'disabled':''}>${CV.guardada?'✓ Nas minhas frases':'⭐ Guardar nas frases'}</button>
+      <span class="muted" style="margin-left:auto">✓ Salva na aba Frases</span>
     </div>
     ${CV.difs.length?`<label class="lbl" style="margin-top:16px">💡 Repare nestas diferenças</label>`+CV.difs.map((d,k)=>`<div class="dif">
       <div style="flex:1"><b>${esc(d.es)}</b> = ${esc(d.pt)}<div class="muted" style="margin-top:2px">${esc(d.nota)}</div></div>
@@ -838,11 +918,16 @@ async function traduzirResposta(){
   const el=document.getElementById('f_resp'); if(el) CV.resp=el.value;
   const texto=CV.resp.trim();
   if(!texto){ toast('Responda primeiro: toque no 🎤 ou escreva'); return; }
-  const q=PERGUNTAS[CV.k];
+  const q=pergunta(CV.qid);
   pararLeitor(false); CV.carregando=true; render();
   try{
     const r=await traduzirParaEspanhol(texto, q);
-    Object.assign(CV,{es:r.texto, difs:r.diferencas||[], motor:r.motor, sel:[], guardada:false});
+    Object.assign(CV,{es:r.texto, difs:r.diferencas||[], motor:r.motor, sel:[]});
+    // cada resposta traduzida vai sozinha para a aba Frases; traduzir de novo atualiza a mesma frase
+    let f=CV.fraseId && frase(CV.fraseId);
+    if(f) Object.assign(f,{es:r.texto, pt:texto, pergunta:q.pt, atualizado:agora()});
+    else{ f={id:uid(), es:r.texto, pt:texto, pergunta:q.pt, criado:agora(), atualizado:agora()}; D.frases.push(f); CV.fraseId=f.id; }
+    save(); salvarConversa();
   }catch(e){
     toast(e.message||'Não consegui traduzir agora');
   }finally{
@@ -864,7 +949,7 @@ async function mandarParaRevisao(){
 }
 let _revisao=null;
 function confirmarRevisao(){
-  const q=PERGUNTAS[CV.k];
+  const q=pergunta(CV.qid);
   _revisao.exprs.forEach((e,k)=>{
     const pt=document.getElementById('rv_'+k).value.trim()||'?';
     D.itens.push(novoItem(e, pt, CV.es, 'Da conversa: '+q.pt, 'Dia a dia'));
@@ -877,10 +962,6 @@ function difParaRevisao(k){
   const d=CV.difs[k];
   D.itens.push(novoItem(d.es, d.pt, CV.es, d.nota, 'Dia a dia')); save(); render();
   toast('Foi para a revisão ✓');
-}
-function guardarFraseConversa(){
-  D.frases.push({id:uid(), es:CV.es, pt:CV.resp.trim(), criado:agora(), atualizado:agora()});
-  CV.guardada=true; save(); render(); toast('Guardada na aba Frases ⭐');
 }
 
 /* ============================================================
@@ -942,6 +1023,16 @@ async function traduzirParaEspanhol(texto, q){
     }
   }
   return {texto:await traduzirGratis(texto,'pt-BR','es-ES'), diferencas:[], motor:'gratis'};
+}
+const SISTEMA_PERGUNTA = `Traduza esta pergunta do dia a dia, escrita em português do Brasil, para o espanhol peninsular (Espanha), do jeito natural que um espanhol perguntaria. Use tú, ou usted quando for uma situação formal (aeroporto, atendimento, loja).`;
+async function traduzirPergunta(pt){
+  if(chaveClaude()){
+    try{
+      const r=await perguntarClaude(SISTEMA_PERGUNTA, pt, {type:'object', additionalProperties:false, required:['traducao'], properties:{traducao:{type:'string'}}});
+      return r.traducao.trim();
+    }catch(e){ toast(e.message+' Usei a tradução grátis.'); }
+  }
+  return traduzirGratis(pt,'pt-BR','es-ES');
 }
 async function significados(exprs, frase){
   if(chaveClaude()){
@@ -1209,7 +1300,7 @@ async function gh(caminho, token, opt){
 }
 function dadosParaNuvem(d){
   const porId=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0;
-  return {versao:1, itens:d.itens.slice().sort(porId), frases:d.frases.slice().sort(porId),
+  return {versao:1, itens:d.itens.slice().sort(porId), frases:d.frases.slice().sort(porId), perguntas:(d.perguntas||[]).slice().sort(porId),
     apagados:Object.fromEntries(Object.entries(d.apagados||{}).sort()), importadas:(d.importadas||[]).slice().sort()};
 }
 function carimbo(x){ return x.atualizado||x.criado||''; }
@@ -1222,7 +1313,7 @@ function mesclar(a,b){
     [...(x||[]),...(y||[])].forEach(i=>{ const o=m.get(i.id); if(!o||carimbo(i)>carimbo(o)) m.set(i.id,i); });
     return [...m.values()].filter(i=>!(ap[i.id] && ap[i.id]>=carimbo(i)));
   };
-  return Object.assign({}, a, {itens:junta(a.itens,b.itens), frases:junta(a.frases,b.frases), apagados:ap,
+  return Object.assign({}, a, {itens:junta(a.itens,b.itens), frases:junta(a.frases,b.frases), perguntas:junta(a.perguntas,b.perguntas), apagados:ap,
     importadas:[...new Set([...(a.importadas||[]),...(b.importadas||[])])]});
 }
 async function lerGist(cfg){
@@ -1246,7 +1337,7 @@ async function sincronizar(){
     D=mesclar(D,remoto);
     const depois=dadosParaNuvem(D), txt=JSON.stringify(depois);
     try{ localStorage.setItem(KEY, JSON.stringify(D)); }catch(e){}
-    if(txt!==JSON.stringify(dadosParaNuvem(Object.assign({apagados:{},importadas:[],itens:[],frases:[]},remoto)))) await gravarGist(cfg, depois);
+    if(txt!==JSON.stringify(dadosParaNuvem(Object.assign({apagados:{},importadas:[],itens:[],frases:[],perguntas:[]},remoto)))) await gravarGist(cfg, depois);
     marcarSync('ok');
     // só redesenha se chegou algo novo e a pessoa não está digitando nem no meio de uma revisão
     const ativo=document.activeElement;
