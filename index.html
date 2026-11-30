@@ -99,6 +99,14 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
 .dif{background:var(--creme);border-radius:10px;padding:9px 11px;margin-top:8px;font-size:13px;line-height:1.45;display:flex;gap:8px;align-items:flex-start;}
 .dif b{color:var(--verde);}
 .carregando{color:var(--texto-s);font-size:13px;padding:10px 0;}
+.leitor-box{background:var(--creme);border-radius:12px;padding:10px 12px;margin-top:10px;}
+.leitor-st{font-size:13px;font-weight:600;color:var(--verde);margin-bottom:6px;}
+.leitor-st.vez{color:#9a4a40;}
+.leitor-frase{font-size:15px;line-height:1.45;margin-bottom:8px;}
+.leitor-tempo{height:6px;background:white;border-radius:3px;overflow:hidden;margin-bottom:8px;}
+.leitor-tempo div{height:100%;background:var(--rosa);animation:esvaziar linear forwards;}
+@keyframes esvaziar{from{width:100%;}to{width:0;}}
+.traducao .pal.falando{background:rgba(74,124,95,.16);}
 .frase-acoes{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
 .res{font-size:14px;margin-top:10px;line-height:1.6;}
 .res .w{padding:1px 3px;border-radius:5px;}
@@ -404,9 +412,9 @@ function vozES(){
   return vs.find(v=>lg(v)==='es-es') || vs.find(v=>lg(v).startsWith('es'));
 }
 function temVozEspanha(){ return 'speechSynthesis' in window && speechSynthesis.getVoices().some(v=>v.lang.replace('_','-').toLowerCase()==='es-es'); }
-function falar(t, devagar, btn, emFila){
+function falar(t, devagar, btn){
   if(!('speechSynthesis' in window)){ toast('Este navegador não fala 😕'); return; }
-  if(!emFila) speechSynthesis.cancel();
+  pararLeitor();
   const u=new SpeechSynthesisUtterance(t); u.lang='es-ES'; u.rate=devagar?.6:.9;
   const v=vozES(); if(v) u.voice=v;
   if(btn){ btn.classList.add('on'); u.onend=u.onerror=()=>btn.classList.remove('on'); }
@@ -438,19 +446,124 @@ function ditar(campo, lang, btn){
   ouvir(lang, btn, t=>{ el.value = base ? base+' '+t : t; el.dispatchEvent(new Event('input')); });
 }
 function micBtn(campo, lang){ return SR ? `<button type="button" class="ico mic" title="Falar" onclick="ditar('${campo}','${lang}',this)">🎤</button>` : ''; }
+/* ============================================================
+   LEITOR: toca um texto frase por frase, com pausa.
+   No modo "frase por frase" lê uma frase e espera o mesmo tempo
+   que ela levou para a pessoa repetir, e então segue.
+   ============================================================ */
+let PL=null, _plGen=0, _plTimer=null;
+const FATORES=[[1,'o mesmo tempo'],[1.5,'um pouco mais'],[2,'o dobro']];
+let ecoFator=(()=>{ try{ return Number(localStorage.getItem(KEY+'_eco'))||1; }catch(e){ return 1; } })();
+
+function dividirFrases(texto){
+  const ws=texto.split(/\s+/).filter(Boolean), out=[]; let cur=[], ini=0;
+  ws.forEach((w,i)=>{
+    if(!cur.length) ini=i;
+    cur.push(w);
+    if(/[.!?…]["”»)]*$/.test(w)){ out.push({texto:cur.join(' '), ini, fim:i}); cur=[]; }
+  });
+  if(cur.length) out.push({texto:cur.join(' '), ini, fim:ws.length-1});
+  return out;
+}
+function tocar(id, texto, modo, devagar){
+  if(!('speechSynthesis' in window)){ toast('Este navegador não fala 😕'); return; }
+  pararLeitor(false);
+  const frases=dividirFrases(texto);
+  if(!frases.length) return;
+  PL={id, frases, i:0, modo, devagar, estado:'tocando', espera:0, pular:false};
+  falarFraseAtual();
+}
+function falarFraseAtual(){
+  const gen=++_plGen; clearTimeout(_plTimer);
+  if(!PL) return;
+  if(PL.i>=PL.frases.length){ PL=null; atualizarLeitor(); return; }
+  PL.estado='tocando'; atualizarLeitor();
+  speechSynthesis.cancel();
+  const f=PL.frases[PL.i];
+  const u=new SpeechSynthesisUtterance(f.texto); u.lang='es-ES'; u.rate=PL.devagar?.6:.9;
+  const v=vozES(); if(v) u.voice=v;
+  let t0=0;
+  u.onstart=()=>{ t0=performance.now(); };
+  u.onend=()=>{
+    if(gen!==_plGen || !PL) return;
+    // se o navegador não avisar o início, estima pela quantidade de palavras
+    const dur = t0 ? performance.now()-t0 : f.texto.split(' ').length*450/u.rate;
+    if(PL.modo==='eco'){
+      PL.estado='vez'; PL.espera=Math.round(dur*ecoFator)+500; atualizarLeitor();
+      _plTimer=setTimeout(()=>{ if(gen!==_plGen || !PL) return; PL.i++; falarFraseAtual(); }, PL.espera);
+    }else{ PL.i++; falarFraseAtual(); }
+  };
+  u.onerror=e=>{
+    if(gen!==_plGen || e.error==='interrupted' || e.error==='canceled') return;
+    PL=null; atualizarLeitor(); toast('Não consegui tocar o áudio');
+  };
+  speechSynthesis.speak(u);
+}
+function pausarLeitor(){
+  if(!PL) return;
+  ++_plGen; clearTimeout(_plTimer);
+  // pausado na vez da pessoa: ao continuar, segue para a próxima frase; senão repete a atual
+  PL.pular = PL.estado==='vez';
+  PL.estado='pausado'; speechSynthesis.cancel(); atualizarLeitor();
+}
+function continuarLeitor(){ if(!PL) return; if(PL.pular) PL.i++; PL.pular=false; falarFraseAtual(); }
+function pararLeitor(atualizar=true){
+  ++_plGen; clearTimeout(_plTimer);
+  if('speechSynthesis' in window) speechSynthesis.cancel();
+  PL=null; if(atualizar) atualizarLeitor();
+}
+function mudarTempoEco(){
+  const k=FATORES.findIndex(f=>f[0]===ecoFator);
+  ecoFator=FATORES[(k+1)%FATORES.length][0];
+  try{ localStorage.setItem(KEY+'_eco',ecoFator); }catch(e){}
+  atualizarLeitor();
+}
+function leitorHtml(id){
+  if(!PL || PL.id!==id) return '';
+  const n=PL.frases.length, i=Math.min(PL.i,n-1), f=PL.frases[i], pos=n>1?` · frase ${i+1} de ${n}`:'';
+  const st = PL.estado==='tocando' ? `🔊 Ouvindo${pos}` : PL.estado==='vez' ? `🎤 Sua vez! Repita${pos}` : `⏸ Pausado${pos}`;
+  return `<div class="leitor-box">
+    <div class="leitor-st ${PL.estado==='vez'?'vez':''}">${st}</div>
+    ${PL.modo==='eco'?`<div class="leitor-frase">${esc(f.texto)}</div>`:''}
+    ${PL.estado==='vez'?`<div class="leitor-tempo"><div style="animation-duration:${PL.espera}ms"></div></div>`:''}
+    <div class="row wrap">
+      ${PL.estado==='pausado'
+        ? `<button class="btn sm" onclick="continuarLeitor()">▶ Continuar</button>`
+        : `<button class="btn sm" onclick="pausarLeitor()">⏸ Pausar</button>`}
+      <button class="btn sec sm" onclick="pararLeitor()">⏹ Parar</button>
+      ${PL.modo==='eco'?`<button class="btn sec sm" style="margin-left:auto" onclick="mudarTempoEco()">⏱ Tempo: ${FATORES.find(f=>f[0]===ecoFator)[1]}</button>`:''}
+    </div>
+  </div>`;
+}
+function leitorDiv(id){ return `<div class="leitor" data-id="${id}">${leitorHtml(id)}</div>`; }
+// redesenha só os controles do leitor e o destaque da frase, sem mexer no resto da tela
+function atualizarLeitor(){
+  document.querySelectorAll('.leitor').forEach(el=>{ el.innerHTML=leitorHtml(el.dataset.id); });
+  document.querySelectorAll('.traducao .pal.falando').forEach(el=>el.classList.remove('falando'));
+  if(PL && PL.id==='conv' && PL.estado!=='pausado'){
+    const f=PL.frases[PL.i], pals=document.querySelectorAll('.traducao .pal');
+    if(f) for(let k=f.ini;k<=f.fim;k++) pals[k] && pals[k].classList.add('falando');
+  }
+}
+function botoesLeitor(id, expr){
+  return `<button class="btn sm" onclick="tocar('${id}',${expr},'ouvir',false)">▶ Ouvir</button>
+      <button class="btn sec sm" onclick="tocar('${id}',${expr},'ouvir',true)">🐢 Devagar</button>
+      <button class="btn sec sm" onclick="tocar('${id}',${expr},'eco',false)">🔁 Frase por frase</button>`;
+}
 function falarItem(id){ const i=item(id); if(i) falar(i.es); }
 function nivelHtml(n){ let h='<span class="nivel" title="nível '+n+' de '+NIVEL_MAX+'">'; for(let k=1;k<=NIVEL_MAX;k++) h+=`<i class="${k<=n?'on':''}"></i>`; return h+'</span>'; }
 
 /* ============================================================
    RENDER — NAVEGAÇÃO
    ============================================================ */
-function go(p){ if(_rec) _rec.abort(); if('speechSynthesis' in window) speechSynthesis.cancel(); page=p; if(p!=='adicionar') ED=null; if(p!=='frases') EDF=null; if(p!=='revisar') R=null; try{localStorage.setItem(KEY+'_page',p);}catch(e){} render(); window.scrollTo({top:0}); }
+function go(p){ if(_rec) _rec.abort(); pararLeitor(false); page=p; if(p!=='adicionar') ED=null; if(p!=='frases') EDF=null; if(p!=='revisar') R=null; try{localStorage.setItem(KEY+'_page',p);}catch(e){} render(); window.scrollTo({top:0}); }
 function render(){
   const due=paraHoje().length;
   document.getElementById('tabs').innerHTML = PAGES.map(([id,nm])=>`<button class="tab ${page===id?'active':''}" onclick="go('${id}')">${id==='adicionar'&&ED?'Editar':nm}${id==='revisar'&&due?`<span class="n">${due}</span>`:''}</button>`).join('');
   document.getElementById('hdrSum').textContent = textoTopo();
   const fn={conversar:pgConversar,caderno:pgCaderno,frases:pgFrases,falsos:pgFalsos,revisar:pgRevisar,adicionar:pgAdicionar,ajustes:pgAjustes}[page];
   document.getElementById('page').innerHTML=fn();
+  if(PL) atualizarLeitor();
   if(page==='adicionar' && !ED) setTimeout(()=>{ const e=document.getElementById('f_es'); if(e && matchMedia('(hover:hover)').matches) e.focus(); },0);
 }
 
@@ -509,7 +622,8 @@ function pgFrases(){
   h+=`<div class="sec-s" id="avisoVoz">${avisoVoz()}</div>`;
   if(!D.frases.length) return h+`<div class="empty">Nenhuma frase ainda.</div>`;
   h+=`<div class="row" style="margin:18px 2px 10px"><div class="muted">${D.frases.length} frase${D.frases.length>1?'s':''}</div>
-    <button class="btn sec sm play" style="margin-left:auto" onclick="ouvirTodas(this)">▶ Ouvir todas</button></div>`;
+    <div class="row" style="margin-left:auto"><button class="btn sec sm" onclick="tocarTodas('ouvir')">▶ Ouvir todas</button><button class="btn sec sm" onclick="tocarTodas('eco')">🔁 Todas, frase por frase</button></div></div>
+  ${leitorDiv('todas')}`;
   h+=D.frases.slice().sort((a,b)=>b.criado.localeCompare(a.criado)).map(f=> f.id===EDF ? `<div class="item" id="ed_${f.id}">
     <label class="lbl">Frase em espanhol</label>
     <div class="campo"><textarea class="inp" id="f_efes" onfocus="ultimo=this" autocapitalize="sentences">${esc(f.es)}</textarea>${micBtn('efes','es-ES')}</div>
@@ -528,10 +642,10 @@ function pgFrases(){
       <button class="ico" onclick="excluirFrase('${f.id}')" title="Excluir">🗑</button>
     </div>
     <div class="frase-acoes">
-      <button class="btn sm play" onclick="falarFrase('${f.id}',false,this)">▶ Ouvir</button>
-      <button class="btn sec sm play" onclick="falarFrase('${f.id}',true,this)">🐢 Devagar</button>
+      ${botoesLeitor(f.id,`frase('${f.id}').es`)}
       ${SR?`<button class="btn sec sm mic" onclick="treinarFrase('${f.id}',this)">🎤 Falar</button>`:''}
     </div>
+    ${leitorDiv(f.id)}
     <div class="res" id="res_${f.id}"></div>
   </div>`).join('');
   return h;
@@ -541,12 +655,9 @@ function avisoVoz(){
     ? '⚠️ Este aparelho não tem voz da Espanha instalada, então vou usar outra voz em espanhol. No iPhone: Ajustes › Acessibilidade › Conteúdo Falado › Vozes › Espanhol › Espanha.' : '';
 }
 function frase(id){ return D.frases.find(f=>f.id===id); }
-function falarFrase(id,devagar,btn){ const f=frase(id); if(f) falar(f.es,devagar,btn); }
-function ouvirTodas(btn){
-  speechSynthesis.cancel();
+function tocarTodas(modo){
   const lista=D.frases.slice().sort((a,b)=>b.criado.localeCompare(a.criado));
-  lista.forEach((f,k)=>falar(f.es,false,k===lista.length-1?btn:null,true));
-  btn.classList.add('on');
+  tocar('todas', lista.map(f=>/[.!?…]["”»)]*$/.test(f.es.trim()) ? f.es.trim() : f.es.trim()+'.').join(' '), modo, false);
 }
 function adicionarFrase(){
   const es=document.getElementById('f_fes').value.trim(), pt=document.getElementById('f_fpt').value.trim();
@@ -655,6 +766,7 @@ const PERGUNTAS = [
 let CV = {tema:'todos', k:null, resp:'', es:'', difs:[], sel:[], carregando:false, motor:'', guardada:false, recentes:[]};
 
 function sortearPergunta(){
+  if(PL && PL.id==='conv') pararLeitor(false);
   const lista=PERGUNTAS.filter(q=>CV.tema==='todos'||q.tema===CV.tema);
   let opcoes=lista.filter(q=>q.k!==CV.k && !CV.recentes.includes(q.k));
   if(!opcoes.length) opcoes=lista.filter(q=>q.k!==CV.k);
@@ -694,10 +806,10 @@ function resultadoHtml(){
     <label class="lbl">Em espanhol (Espanha)${CV.motor==='claude'?' · tradução da Claude':''}</label>
     <div class="traducao">${palavras.map((w,i)=>`<span class="pal ${CV.sel.includes(i)?'on':''}" onclick="selPalavra(${i})">${esc(w)}</span>`).join(' ')}</div>
     <div class="frase-acoes">
-      <button class="btn sm play" onclick="falar(CV.es,false,this)">▶ Ouvir</button>
-      <button class="btn sec sm play" onclick="falar(CV.es,true,this)">🐢 Devagar</button>
-      ${SR?`<button class="btn sec sm mic" onclick="compararFala(CV.es,document.getElementById('res_conv'),this)">🎤 Repetir</button>`:''}
+      ${botoesLeitor('conv','CV.es')}
+      ${SR?`<button class="btn sec sm mic" onclick="compararFala(CV.es,document.getElementById('res_conv'),this)">🎤 Conferir pronúncia</button>`:''}
     </div>
+    ${leitorDiv('conv')}
     <div class="res" id="res_conv"></div>
     <div class="muted" style="margin-top:12px">${exprs.length
       ? `Selecionado: ${exprs.map(e=>`<b>${esc(e)}</b>`).join(' · ')}`
@@ -727,7 +839,7 @@ async function traduzirResposta(){
   const texto=CV.resp.trim();
   if(!texto){ toast('Responda primeiro: toque no 🎤 ou escreva'); return; }
   const q=PERGUNTAS[CV.k];
-  CV.carregando=true; render();
+  pararLeitor(false); CV.carregando=true; render();
   try{
     const r=await traduzirParaEspanhol(texto, q);
     Object.assign(CV,{es:r.texto, difs:r.diferencas||[], motor:r.motor, sel:[], guardada:false});
