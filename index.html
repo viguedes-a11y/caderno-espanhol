@@ -98,6 +98,7 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
 .traducao .pal.on{background:var(--dourado-c);color:var(--texto);}
 .dif{background:var(--creme);border-radius:10px;padding:9px 11px;margin-top:8px;font-size:13px;line-height:1.45;display:flex;gap:8px;align-items:flex-start;}
 .dif b{color:var(--verde);}
+.erro-card{background:rgba(212,117,106,.1);border:1px solid rgba(212,117,106,.35);color:#9a4a40;border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:13px;line-height:1.5;}
 .carregando{color:var(--texto-s);font-size:13px;padding:10px 0;}
 .leitor-box{background:var(--creme);border-radius:12px;padding:10px 12px;margin-top:10px;}
 .leitor-st{font-size:13px;font-weight:600;color:var(--verde);margin-bottom:6px;}
@@ -142,7 +143,7 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
 .modal p{font-size:14px;line-height:1.5;margin-bottom:14px;}
 .modal textarea{min-height:160px;font-size:12px;}
 .modal .row{justify-content:flex-end;margin-top:12px;}
-.toast{position:fixed;top:20px;left:50%;transform:translateX(-50%) translateY(-80px);background:var(--verde);color:var(--dourado);padding:10px 22px;border-radius:28px;font-size:13px;z-index:1000;transition:transform .4s cubic-bezier(.34,1.56,.64,1);white-space:nowrap;box-shadow:0 4px 20px rgba(0,0,0,.2);}
+.toast{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%) translateY(calc(-100% - 40px - env(safe-area-inset-top,0px)));max-width:calc(100% - 32px);text-align:center;background:var(--verde);color:var(--dourado);padding:10px 22px;border-radius:28px;font-size:13px;z-index:1000;transition:transform .4s cubic-bezier(.34,1.56,.64,1);box-shadow:0 4px 20px rgba(0,0,0,.2);}
 .toast.show{transform:translateX(-50%) translateY(0);}
 </style>
 </head>
@@ -398,7 +399,7 @@ function caixaTexto(titulo,texto,ok,txtOk){
 }
 function toast(msg){
   const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
-  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),2200);
+  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'), msg.length>60 ? 5000 : 2200);
 }
 function copiar(t,msg){
   const manual=()=>caixaTexto('Selecione e copie o texto abaixo:',t);
@@ -779,7 +780,7 @@ function salvarConversa(){
 function sortearPergunta(){
   if(PL && PL.id==='conv') pararLeitor(false);
   const lista=todasPerguntas().filter(q=>CV.tema==='todos' || (CV.tema==='minhas' ? q.minha : q.tema===CV.tema));
-  Object.assign(CV,{qid:null, resp:'', es:'', difs:[], sel:[], motor:'', fraseId:null});
+  Object.assign(CV,{qid:null, resp:'', es:'', difs:[], sel:[], motor:'', fraseId:null, erro:''});
   if(lista.length){
     let opcoes=lista.filter(q=>q.id!==CV.ultima && !CV.recentes.includes(q.id));
     if(!opcoes.length) opcoes=lista.filter(q=>q.id!==CV.ultima);
@@ -814,6 +815,8 @@ function pgConversar(){
     <div class="row" style="margin-top:12px"><button class="btn" onclick="traduzirResposta()" ${CV.carregando?'disabled':''}>${CV.carregando?'Traduzindo…':'Traduzir para o espanhol'}</button></div>
   </div>`;
   if(CV.carregando) h+=`<div class="carregando">🇪🇸 Traduzindo…</div>`;
+  if(CV.erro && !CV.carregando) h+=`<div class="erro-card"><b>Não consegui traduzir.</b><br>${esc(CV.erro)}
+    <div class="row" style="margin-top:10px"><button class="btn sm" onclick="traduzirResposta()">Tentar de novo</button></div></div>`;
   if(CV.es && !CV.carregando) h+=resultadoHtml();
   return h;
 }
@@ -919,7 +922,7 @@ async function traduzirResposta(){
   const texto=CV.resp.trim();
   if(!texto){ toast('Responda primeiro: toque no 🎤 ou escreva'); return; }
   const q=pergunta(CV.qid);
-  pararLeitor(false); CV.carregando=true; render();
+  pararLeitor(false); CV.carregando=true; CV.erro=''; render();
   try{
     const r=await traduzirParaEspanhol(texto, q);
     Object.assign(CV,{es:r.texto, difs:r.diferencas||[], motor:r.motor, sel:[]});
@@ -929,7 +932,7 @@ async function traduzirResposta(){
     else{ f={id:uid(), es:r.texto, pt:texto, pergunta:q.pt, criado:agora(), atualizado:agora()}; D.frases.push(f); CV.fraseId=f.id; }
     save(); salvarConversa();
   }catch(e){
-    toast(e.message||'Não consegui traduzir agora');
+    CV.erro=e.message||'O tradutor não respondeu.';
   }finally{
     CV.carregando=false; render();
   }
@@ -1019,7 +1022,8 @@ async function traduzirParaEspanhol(texto, q){
         }});
       return {texto:r.traducao.trim(), diferencas:r.diferencas, motor:'claude'};
     }catch(e){
-      toast(e.message+' Usei a tradução grátis.');
+      try{ const t=await traduzirGratis(texto,'pt-BR','es-ES'); toast(e.message+' Usei a tradução grátis.'); return {texto:t, diferencas:[], motor:'gratis'}; }
+      catch(e2){ throw new Error(`Claude: ${e.message} Tradutor grátis: ${e2.message}`); }
     }
   }
   return {texto:await traduzirGratis(texto,'pt-BR','es-ES'), diferencas:[], motor:'gratis'};
@@ -1046,17 +1050,34 @@ async function significados(exprs, frase){
   return Promise.all(exprs.map(e=>traduzirGratis(e,'es-ES','pt-BR').catch(()=>'')));
 }
 // MyMemory: gratuito, sem conta; aceita até ~500 caracteres por pedido, então frases longas vão em partes
+const LIMITE_BYTES=400;
+function bytes(t){ return new TextEncoder().encode(t).length; }
+// divide em pedaços de até LIMITE_BYTES: primeiro por frase, depois por vírgula, por fim por palavra
+function partirTexto(texto){
+  const blocos=[];
+  const junta=p=>{ const u=blocos[blocos.length-1]; if(u!==undefined && bytes(u+p)<=LIMITE_BYTES) blocos[blocos.length-1]=u+p; else blocos.push(p); };
+  (texto.match(/[^.!?…]+[.!?…]*\s*/g)||[texto]).forEach(frase=>{
+    if(bytes(frase)<=LIMITE_BYTES) return junta(frase);
+    (frase.match(/[^,;:]+[,;:]?\s*/g)||[frase]).forEach(trecho=>{
+      if(bytes(trecho)<=LIMITE_BYTES) return junta(trecho);
+      (trecho.match(/\S+\s*/g)||[]).forEach(junta);
+    });
+  });
+  return blocos.map(b=>b.trim()).filter(Boolean);
+}
 async function traduzirGratis(texto, de, para){
-  const partes=texto.match(/[^.!?…]+[.!?…]*\s*/g)||[texto], blocos=[];
-  partes.forEach(p=>{ const u=blocos[blocos.length-1]; if(u && (u+p).length<450) blocos[blocos.length-1]=u+p; else blocos.push(p); });
+  const blocos=partirTexto(texto);
   const out=[];
   for(const b of blocos){
     let r;
-    try{ r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(b.trim())}&langpair=${de}|${para}`); }
+    try{ r=await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(b)}&langpair=${de}|${para}`); }
     catch(e){ throw new Error(navigator.onLine?'O tradutor grátis não respondeu. Tente de novo.':'Sem internet para traduzir.'); }
     const j=await r.json().catch(()=>null);
-    if(!j || j.responseStatus!==200 || !j.responseData) throw new Error(j && j.quotaFinished ? 'O tradutor grátis chegou ao limite de hoje. Tente amanhã ou use a Claude (Ajustes).' : 'O tradutor grátis não conseguiu traduzir.');
-    out.push(desescapar(j.responseData.translatedText));
+    const txt=j && j.responseData && j.responseData.translatedText || '';
+    // o serviço às vezes devolve o aviso de limite como se fosse a tradução
+    if(j && (j.quotaFinished || /^MYMEMORY WARNING/i.test(txt))) throw new Error('O tradutor grátis chegou ao limite de hoje. Tente amanhã ou use a Claude (Ajustes).');
+    if(!j || Number(j.responseStatus)!==200 || !txt || /QUERY LENGTH LIMIT/i.test(txt)) throw new Error('O tradutor grátis recusou o texto'+(j&&j.responseDetails?` (${j.responseDetails})`:'')+'.');
+    out.push(desescapar(txt));
   }
   return out.join(' ').replace(/\s+/g,' ').trim();
 }
