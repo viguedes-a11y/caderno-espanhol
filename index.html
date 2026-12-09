@@ -42,6 +42,18 @@ button,input,select,textarea{font-family:'DM Sans',sans-serif;font-size:14px;col
 .tab{padding:8px 16px;border-radius:20px;border:1.5px solid var(--creme-e);background:white;font-size:13px;color:var(--texto-s);cursor:pointer;white-space:nowrap;font-weight:500;}
 .tab.active{background:var(--verde);border-color:var(--verde);color:var(--dourado);}
 .tab .n{display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:9px;background:var(--rosa);color:white;font-size:11px;line-height:18px;}
+/* no celular todas as abas ficam à vista (em duas linhas), sem rolagem escondida */
+@media (max-width:640px){
+  .tabs{flex-wrap:wrap;overflow-x:visible;gap:6px;}
+  .tab{padding:6px 11px;font-size:12.5px;}
+}
+@media (max-width:389px){
+  .tabs{gap:5px;}
+  .tab{padding:5px 8px;font-size:12px;}
+  .tab .n{min-width:16px;padding:0 4px;margin-left:3px;line-height:16px;font-size:10px;}
+}
+/* faixa atrás do relógio e da bateria quando o app está na tela de início do iPhone */
+body::before{content:'';position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:#0f2219;z-index:20;}
 
 /* CARDS */
 .card{background:var(--creme);border-radius:16px;padding:16px;margin-bottom:12px;}
