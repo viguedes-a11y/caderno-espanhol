@@ -110,6 +110,7 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
 .traducao .pal.on{background:var(--dourado-c);color:var(--texto);}
 .dif{background:var(--creme);border-radius:10px;padding:9px 11px;margin-top:8px;font-size:13px;line-height:1.45;display:flex;gap:8px;align-items:flex-start;}
 .dif b{color:var(--verde);}
+.resposta-prev{font-size:13px;line-height:1.45;margin-top:8px;background:var(--creme);border-radius:8px;padding:6px 9px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
 .erro-card{background:rgba(212,117,106,.1);border:1px solid rgba(212,117,106,.35);color:#9a4a40;border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:13px;line-height:1.5;}
 .carregando{color:var(--texto-s);font-size:13px;padding:10px 0;}
 .leitor-box{background:var(--creme);border-radius:12px;padding:10px 12px;margin-top:10px;}
@@ -807,6 +808,20 @@ function salvarConversa(){
   try{ localStorage.setItem(KEY+'_conv', JSON.stringify({tema,qid,resp,es,difs,motor,fraseId,recentes})); }catch(e){}
 }
 
+// a resposta salva de uma pergunta (a mais recente); frases antigas são ligadas pelo texto da pergunta
+function respostaDe(q){
+  return D.frases.filter(f=>f.perguntaId ? f.perguntaId===q.id : f.pergunta===q.pt)
+    .sort((a,b)=>carimbo(b).localeCompare(carimbo(a)))[0] || null;
+}
+function carregarResposta(q){
+  const f=q && respostaDe(q);
+  Object.assign(CV,{resp:f?f.pt:'', es:f?f.es:'', difs:f&&f.difs||[], motor:f&&f.motor||'', fraseId:f?f.id:null});
+}
+function responderDeNovo(){
+  if(PL && PL.id==='conv') pararLeitor(false);
+  Object.assign(CV,{resp:'', es:'', difs:[], sel:[], erro:''}); salvarConversa(); render();
+  const t=document.getElementById('f_resp'); if(t) t.focus();
+}
 function sortearPergunta(){
   if(PL && PL.id==='conv') pararLeitor(false);
   const lista=todasPerguntas().filter(q=>CV.tema==='todos' || (CV.tema==='minhas' ? q.minha : q.tema===CV.tema));
@@ -818,6 +833,7 @@ function sortearPergunta(){
     const q=opcoes[Math.floor(Math.random()*opcoes.length)];
     CV.recentes=[q.id,...CV.recentes].slice(0,Math.min(8,Math.floor(lista.length/2)));
     CV.qid=CV.ultima=q.id;
+    carregarResposta(q);
   }
   salvarConversa();
 }
@@ -843,7 +859,8 @@ function pgConversar(){
   <div class="card white">
     <label class="lbl">Sua resposta em português</label>
     <div class="campo"><textarea class="inp" id="f_resp" placeholder="Toque no 🎤 e responda falando…" oninput="CV.resp=this.value;salvarConversa()">${esc(CV.resp)}</textarea>${micBtn('resp','pt-BR')}</div>
-    <div class="row" style="margin-top:12px"><button class="btn" onclick="traduzirResposta()" ${CV.carregando?'disabled':''}>${CV.carregando?'Traduzindo…':'Traduzir para o espanhol'}</button></div>
+    <div class="row wrap" style="margin-top:12px"><button class="btn" onclick="traduzirResposta()" ${CV.carregando?'disabled':''}>${CV.carregando?'Traduzindo…':'Traduzir para o espanhol'}</button>
+      ${CV.es&&!CV.carregando?`<button class="btn sec sm" style="margin-left:auto" onclick="responderDeNovo()">✏️ Responder de novo</button>`:''}</div>
   </div>`;
   if(CV.carregando) h+=`<div class="carregando">🇪🇸 Traduzindo…</div>`;
   if(CV.erro && !CV.carregando) h+=`<div class="erro-card"><b>Não consegui traduzir.</b><br>${esc(CV.erro)}
@@ -920,6 +937,7 @@ function listaPerguntasHtml(){
         <div style="flex:1;min-width:0">
           <div class="es" style="color:var(--texto)">${esc(q.pt)}</div>
           ${q.es?`<div class="pt" style="font-style:italic;color:var(--verde)">${esc(q.es)}</div>`:'<div class="muted">sem tradução</div>'}
+          ${(r=>r?`<div class="resposta-prev"><span class="muted">Sua resposta:</span> ${esc(r.es)}</div>`:'<div class="muted" style="margin-top:6px">Ainda sem resposta</div>')(respostaDe(q))}
         </div>
         ${q.es?`<button class="ico" onclick="falar(pergunta('${q.id}').es)" title="Ouvir">🔊</button>`:''}
       </div>
@@ -933,7 +951,8 @@ function listaPerguntasHtml(){
 }
 function responderPergunta(id){
   if(PL && PL.id==='conv') pararLeitor(false);
-  Object.assign(CV,{lista:false, qid:id, ultima:id, resp:'', es:'', difs:[], sel:[], motor:'', fraseId:null, erro:''});
+  Object.assign(CV,{lista:false, qid:id, ultima:id, sel:[], erro:''});
+  carregarResposta(pergunta(id));
   salvarConversa(); render(); window.scrollTo({top:0});
 }
 function excluirPergunta(id){
@@ -960,7 +979,7 @@ function resultadoHtml(){
       : 'Toque nas palavras que quiser revisar depois (pode marcar uma expressão inteira).'}</div>
     <div class="row wrap" style="margin-top:10px">
       ${exprs.length?`<button class="btn" onclick="mandarParaRevisao()">📥 Mandar para a revisão</button><button class="btn sec sm" onclick="CV.sel=[];render()">Limpar</button>`:''}
-      <span class="muted" style="margin-left:auto">✓ Salva na aba Frases</span>
+      <span class="muted" style="margin-left:auto">✓ Resposta salva</span>
     </div>
     ${CV.difs.length?`<label class="lbl" style="margin-top:16px">💡 Repare nestas diferenças</label>`+CV.difs.map((d,k)=>`<div class="dif">
       <div style="flex:1"><b>${esc(d.es)}</b> = ${esc(d.pt)}<div class="muted" style="margin-top:2px">${esc(d.nota)}</div></div>
@@ -989,8 +1008,9 @@ async function traduzirResposta(){
     Object.assign(CV,{es:r.texto, difs:r.diferencas||[], motor:r.motor, sel:[]});
     // cada resposta traduzida vai sozinha para a aba Frases; traduzir de novo atualiza a mesma frase
     let f=CV.fraseId && frase(CV.fraseId);
-    if(f) Object.assign(f,{es:r.texto, pt:texto, pergunta:q.pt, atualizado:agora()});
-    else{ f={id:uid(), es:r.texto, pt:texto, pergunta:q.pt, criado:agora(), atualizado:agora()}; D.frases.push(f); CV.fraseId=f.id; }
+    const dados={es:r.texto, pt:texto, pergunta:q.pt, perguntaId:q.id, difs:r.diferencas||[], motor:r.motor, atualizado:agora()};
+    if(f) Object.assign(f,dados);
+    else{ f=Object.assign({id:uid(), criado:agora()},dados); D.frases.push(f); CV.fraseId=f.id; }
     save(); salvarConversa();
   }catch(e){
     CV.erro=e.message||'O tradutor não respondeu.';
