@@ -822,7 +822,7 @@ function sortearPergunta(){
   salvarConversa();
 }
 function outraPergunta(){ sortearPergunta(); render(); }
-function setTema(t){ CV.tema=t; sortearPergunta(); render(); }
+function setTema(t){ CV.tema=t; CV.lista=false; sortearPergunta(); render(); }
 
 function pgConversar(){
   if(!pergunta(CV.qid)) sortearPergunta();
@@ -831,13 +831,14 @@ function pgConversar(){
   <div class="sec-s">Responda em português, falando ou escrevendo, como responderia no dia a dia. Eu traduzo para o espanhol da Espanha para você ouvir e repetir. Toque nas palavras que quiser guardar e mande para a revisão.</div>
   <div class="filters rolar">${['todos','minhas',...Object.keys(TEMAS)].map(t=>`<button class="fchip ${CV.tema===t?'active':''}" onclick="setTema('${t}')">${t==='todos'?'Todos':t==='minhas'?`⭐ Minhas (${D.perguntas.length})`:TEMAS[t]}</button>`).join('')}</div>`;
   if(CV.editando) return h+formPerguntaHtml();
+  if(CV.lista) return h+listaPerguntasHtml();
   if(!q) return h+`<div class="empty">Você ainda não cadastrou perguntas.<br><br><button class="btn" onclick="novaPergunta()">+ Cadastrar uma pergunta</button></div>`;
   h+=`<div class="card white">
     <div class="row"><span class="chip">${q.minha?'⭐ ':''}${TEMAS[q.tema]||'Minha pergunta'}</span>
       ${q.minha?`<button class="ico" style="margin-left:auto" onclick="editarPergunta('${q.id}')" title="Editar pergunta">✎</button><button class="ico" onclick="excluirPergunta('${q.id}')" title="Excluir pergunta">🗑</button>`:''}</div>
     <div class="pergunta-pt">${esc(q.pt)}</div>
     ${q.es?`<div class="pergunta-es"><button class="ico" onclick="falar(pergunta('${q.id}').es)" title="Ouvir a pergunta em espanhol">🔊</button><span>${esc(q.es)}</span></div>`:''}
-    <div class="row wrap" style="margin-top:12px"><button class="btn sec sm" onclick="outraPergunta()">↻ Outra pergunta</button><button class="btn sec sm" onclick="novaPergunta()">+ Nova pergunta</button></div>
+    <div class="row wrap" style="margin-top:12px"><button class="btn sec sm" onclick="outraPergunta()">↻ Outra pergunta</button><button class="btn sec sm" onclick="novaPergunta()">+ Nova pergunta</button>${D.perguntas.length?`<button class="btn sec sm" onclick="abrirLista()">📋 Minhas perguntas (${D.perguntas.length})</button>`:''}</div>
   </div>
   <div class="card white">
     <label class="lbl">Sua resposta em português</label>
@@ -904,6 +905,36 @@ async function salvarPergunta(){
     toast('Pergunta atualizada ✓');
   }
   CV.editando=null; save(); salvarConversa(); render();
+}
+/* lista de todas as perguntas cadastradas */
+function abrirLista(){ CV.lista=true; render(); window.scrollTo({top:0}); }
+function listaPerguntasHtml(){
+  const lista=D.perguntas.slice().sort((a,b)=>b.criado.localeCompare(a.criado));
+  return `<div class="row wrap" style="margin-bottom:12px">
+      <button class="btn sec sm" onclick="CV.lista=false;render()">← Voltar</button>
+      <button class="btn sm" style="margin-left:auto" onclick="novaPergunta()">+ Nova pergunta</button>
+    </div>
+    <div class="sec-t">Minhas perguntas (${lista.length})</div>
+    ${lista.length ? lista.map(q=>`<div class="item">
+      <div class="item-top">
+        <div style="flex:1;min-width:0">
+          <div class="es" style="color:var(--texto)">${esc(q.pt)}</div>
+          ${q.es?`<div class="pt" style="font-style:italic;color:var(--verde)">${esc(q.es)}</div>`:'<div class="muted">sem tradução</div>'}
+        </div>
+        ${q.es?`<button class="ico" onclick="falar(pergunta('${q.id}').es)" title="Ouvir">🔊</button>`:''}
+      </div>
+      <div class="item-meta">
+        ${TEMAS[q.tema]?`<span class="chip">${TEMAS[q.tema]}</span>`:''}
+        <button class="btn sm" style="margin-left:auto" onclick="responderPergunta('${q.id}')">💬 Responder</button>
+        <button class="ico" onclick="editarPergunta('${q.id}')" title="Editar">✎</button>
+        <button class="ico" onclick="excluirPergunta('${q.id}')" title="Excluir">🗑</button>
+      </div>
+    </div>`).join('') : '<div class="empty">Nenhuma pergunta cadastrada ainda.</div>'}`;
+}
+function responderPergunta(id){
+  if(PL && PL.id==='conv') pararLeitor(false);
+  Object.assign(CV,{lista:false, qid:id, ultima:id, resp:'', es:'', difs:[], sel:[], motor:'', fraseId:null, erro:''});
+  salvarConversa(); render(); window.scrollTo({top:0});
 }
 function excluirPergunta(id){
   pedir(`Excluir a pergunta “${pergunta(id).pt}”?`,()=>{
