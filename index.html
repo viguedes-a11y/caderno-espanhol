@@ -437,27 +437,36 @@ function falar(t, devagar, btn){
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let _rec=null;
 // escuta uma fala e chama aoOuvir(texto, final) a cada trecho reconhecido
-function ouvir(lang, btn, aoOuvir){
+// com "continuo", só termina quando a pessoa toca no botão de novo (para textos longos)
+function ouvir(lang, btn, aoOuvir, continuo){
   if(!SR){ toast('Este navegador não reconhece voz 😕'); return; }
   if(_rec){ const era=_rec._btn; _rec.stop(); if(era===btn) return; }
-  const r=new SR(); r.lang=lang; r.interimResults=true; r.continuous=false; r.maxAlternatives=1;
+  const r=new SR(); r.lang=lang; r.interimResults=true; r.continuous=!!continuo; r.maxAlternatives=1;
   r._btn=btn; _rec=r; if(btn) btn.classList.add('on');
+  let ultimo='', entregue=false;
   r.onresult=e=>{
-    let t=''; for(let k=0;k<e.results.length;k++) t+=e.results[k][0].transcript;
-    aoOuvir(t.trim(), e.results[e.results.length-1].isFinal);
+    const partes=[]; for(let k=0;k<e.results.length;k++) partes.push(e.results[k][0].transcript.trim());
+    ultimo=partes.join(' ').replace(/\s+/g,' ').trim();
+    const fim=!continuo && e.results[e.results.length-1].isFinal;
+    if(fim) entregue=true;
+    aoOuvir(ultimo, fim);
   };
   r.onerror=e=>{
     if(e.error==='not-allowed'||e.error==='service-not-allowed') toast('Permita o uso do microfone 🎤');
     else if(e.error==='no-speech') toast('Não ouvi nada, tente de novo');
     else if(e.error!=='aborted') toast('Não consegui ouvir ('+e.error+')');
   };
-  r.onend=()=>{ if(btn) btn.classList.remove('on'); if(_rec===r) _rec=null; };
+  r.onend=()=>{
+    if(btn) btn.classList.remove('on'); if(_rec===r) _rec=null;
+    // o iPhone às vezes encerra sem marcar o resultado como final: usa o último que ouviu
+    if(!entregue){ entregue=true; aoOuvir(ultimo, true); }
+  };
   try{ r.start(); }catch(e){ r.onend(); toast('Não consegui ligar o microfone'); }
 }
 function ditar(campo, lang, btn){
   const el=document.getElementById('f_'+campo);
   const base=el.value.trim();
-  ouvir(lang, btn, t=>{ el.value = base ? base+' '+t : t; el.dispatchEvent(new Event('input')); });
+  ouvir(lang, btn, t=>{ if(!t) return; el.value = base ? base+' '+t : t; el.dispatchEvent(new Event('input')); });
 }
 function micBtn(campo, lang){ return SR ? `<button type="button" class="ico mic" title="Falar" onclick="ditar('${campo}','${lang}',this)">🎤</button>` : ''; }
 /* ============================================================
@@ -698,8 +707,11 @@ function excluirFrase(id){
 function treinarFrase(id,btn){ compararFala(frase(id).es, document.getElementById('res_'+id), btn); }
 // ouve a pessoa repetindo o texto e marca as palavras que reconheceu (verde) ou não (vermelho)
 function compararFala(texto,res,btn){
+  const parando = _rec && _rec._btn===btn;
+  if(!parando) res.innerHTML='<span class="muted">🎤 Ouvindo… leia o texto e toque de novo no botão quando terminar.</span>';
   ouvir('es-ES', btn, (t,final)=>{
-    if(!final){ res.innerHTML=`<span class="muted">🎤 ${esc(t)}</span>`; return; }
+    if(!t){ if(final) res.innerHTML='<span class="muted">Não ouvi nada. Toque no 🎤 e leia de novo.</span>'; return; }
+    if(!final){ res.innerHTML=`<span class="muted">🎤 ${esc(t)}<br><b>Toque de novo no botão quando terminar.</b></span>`; return; }
     const ditas=limpa(t).split(' ');
     const alvo=texto.split(/\s+/).filter(w=>limpa(w));
     const ok=alvo.map(w=>{ const k=ditas.indexOf(limpa(w)); if(k>=0) ditas.splice(k,1); return k>=0; });
@@ -707,7 +719,7 @@ function compararFala(texto,res,btn){
     const certas=ok.filter(Boolean).length;
     res.innerHTML = (certas===alvo.length ? '<b style="color:var(--verde-m)">¡Perfecto! 🎉</b><br>' : `<span class="muted">Entendi ${certas} de ${alvo.length} palavras. Em vermelho, o que não reconheci:</span><br>`)
       + marcadas.join(' ') + `<div class="muted" style="margin-top:4px">Você disse: “${esc(t)}”</div>`;
-  });
+  }, true);
 }
 
 /* ============================================================
@@ -1213,7 +1225,7 @@ function responder(sabia){
   R.pos++; R.aberto=false; R.ouvido=null; render();
 }
 function responderFalando(btn, lang){
-  ouvir(lang, btn, (t,final)=>{ btn.textContent='🎤 '+t; if(final){ R.ouvido=t; R.aberto=true; render(); } });
+  ouvir(lang, btn, (t,final)=>{ if(!t){ if(final) btn.textContent='🎤 Falar a resposta'; return; } btn.textContent='🎤 '+t; if(final){ R.ouvido=t; R.aberto=true; render(); } });
 }
 // compara a fala com a resposta, ignorando acentos, pontuação e maiúsculas; aceita qualquer opção separada por / , ;
 function confere(fala, resp){
