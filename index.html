@@ -116,9 +116,10 @@ textarea.inp{min-height:70px;resize:vertical;line-height:1.5;}
 .leitor-st{font-size:13px;font-weight:600;color:var(--verde);margin-bottom:6px;}
 .leitor-st.vez{color:#9a4a40;}
 .leitor-frase{font-size:15px;line-height:1.45;margin-bottom:8px;}
-.leitor-tempo{height:6px;background:white;border-radius:3px;overflow:hidden;margin-bottom:8px;}
-.leitor-tempo div{height:100%;background:var(--rosa);animation:esvaziar linear forwards;}
-@keyframes esvaziar{from{width:100%;}to{width:0;}}
+.leitor-nav{display:flex;gap:6px;align-items:center;margin-bottom:8px;}
+.leitor-nav .seta{width:44px;height:38px;border-radius:10px;border:1.5px solid var(--creme-e);background:white;color:var(--verde);font-size:18px;cursor:pointer;flex-shrink:0;}
+.leitor-nav .seta:disabled{opacity:.35;cursor:default;}
+.leitor-nav .btn{flex:1;}
 .traducao .pal.falando{background:rgba(74,124,95,.16);}
 .frase-acoes{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
 .res{font-size:14px;margin-top:10px;line-height:1.6;}
@@ -471,12 +472,10 @@ function ditar(campo, lang, btn){
 function micBtn(campo, lang){ return SR ? `<button type="button" class="ico mic" title="Falar" onclick="ditar('${campo}','${lang}',this)">🎤</button>` : ''; }
 /* ============================================================
    LEITOR: toca um texto frase por frase, com pausa.
-   No modo "frase por frase" lê uma frase e espera o mesmo tempo
-   que ela levou para a pessoa repetir, e então segue.
+   No modo "frase por frase" lê uma frase e espera a pessoa repetir;
+   ela navega com as setas (anterior / de novo / próxima).
    ============================================================ */
-let PL=null, _plGen=0, _plTimer=null;
-const FATORES=[[1,'o mesmo tempo'],[1.5,'um pouco mais'],[2,'o dobro']];
-let ecoFator=(()=>{ try{ return Number(localStorage.getItem(KEY+'_eco'))||1; }catch(e){ return 1; } })();
+let PL=null, _plGen=0;
 
 function dividirFrases(texto){
   const ws=texto.split(/\s+/).filter(Boolean), out=[]; let cur=[], ini=0;
@@ -493,11 +492,11 @@ function tocar(id, texto, modo, devagar){
   pararLeitor(false);
   const frases=dividirFrases(texto);
   if(!frases.length) return;
-  PL={id, frases, i:0, modo, devagar, estado:'tocando', espera:0, pular:false};
+  PL={id, frases, i:0, modo, devagar, estado:'tocando'};
   falarFraseAtual();
 }
 function falarFraseAtual(){
-  const gen=++_plGen; clearTimeout(_plTimer);
+  const gen=++_plGen;
   if(!PL) return;
   if(PL.i>=PL.frases.length){ PL=null; atualizarLeitor(); return; }
   PL.estado='tocando'; atualizarLeitor();
@@ -505,16 +504,10 @@ function falarFraseAtual(){
   const f=PL.frases[PL.i];
   const u=new SpeechSynthesisUtterance(f.texto); u.lang='es-ES'; u.rate=PL.devagar?.6:.9;
   const v=vozES(); if(v) u.voice=v;
-  let t0=0;
-  u.onstart=()=>{ t0=performance.now(); };
   u.onend=()=>{
     if(gen!==_plGen || !PL) return;
-    // se o navegador não avisar o início, estima pela quantidade de palavras
-    const dur = t0 ? performance.now()-t0 : f.texto.split(' ').length*450/u.rate;
-    if(PL.modo==='eco'){
-      PL.estado='vez'; PL.espera=Math.round(dur*ecoFator)+500; atualizarLeitor();
-      _plTimer=setTimeout(()=>{ if(gen!==_plGen || !PL) return; PL.i++; falarFraseAtual(); }, PL.espera);
-    }else{ PL.i++; falarFraseAtual(); }
+    if(PL.modo==='eco'){ PL.estado='vez'; atualizarLeitor(); }
+    else{ PL.i++; falarFraseAtual(); }
   };
   u.onerror=e=>{
     if(gen!==_plGen || e.error==='interrupted' || e.error==='canceled') return;
@@ -524,38 +517,51 @@ function falarFraseAtual(){
 }
 function pausarLeitor(){
   if(!PL) return;
-  ++_plGen; clearTimeout(_plTimer);
-  // pausado na vez da pessoa: ao continuar, segue para a próxima frase; senão repete a atual
-  PL.pular = PL.estado==='vez';
-  PL.estado='pausado'; speechSynthesis.cancel(); atualizarLeitor();
+  ++_plGen; PL.estado='pausado'; speechSynthesis.cancel(); atualizarLeitor();
 }
-function continuarLeitor(){ if(!PL) return; if(PL.pular) PL.i++; PL.pular=false; falarFraseAtual(); }
+function continuarLeitor(){ if(PL) falarFraseAtual(); }
+function irParaFrase(passo){
+  if(!PL) return;
+  PL.i=Math.max(0, Math.min(PL.frases.length-1, PL.i+passo));
+  falarFraseAtual();
+}
 function pararLeitor(atualizar=true){
-  ++_plGen; clearTimeout(_plTimer);
+  ++_plGen;
   if('speechSynthesis' in window) speechSynthesis.cancel();
   PL=null; if(atualizar) atualizarLeitor();
-}
-function mudarTempoEco(){
-  const k=FATORES.findIndex(f=>f[0]===ecoFator);
-  ecoFator=FATORES[(k+1)%FATORES.length][0];
-  try{ localStorage.setItem(KEY+'_eco',ecoFator); }catch(e){}
-  atualizarLeitor();
 }
 function leitorHtml(id){
   if(!PL || PL.id!==id) return '';
   const n=PL.frases.length, i=Math.min(PL.i,n-1), f=PL.frases[i], pos=n>1?` · frase ${i+1} de ${n}`:'';
-  const st = PL.estado==='tocando' ? `🔊 Ouvindo${pos}` : PL.estado==='vez' ? `🎤 Sua vez! Repita${pos}` : `⏸ Pausado${pos}`;
-  return `<div class="leitor-box">
-    <div class="leitor-st ${PL.estado==='vez'?'vez':''}">${st}</div>
-    ${PL.modo==='eco'?`<div class="leitor-frase">${esc(f.texto)}</div>`:''}
-    ${PL.estado==='vez'?`<div class="leitor-tempo"><div style="animation-duration:${PL.espera}ms"></div></div>`:''}
+  const st = PL.estado==='tocando' ? `🔊 Ouvindo${pos}` : PL.estado==='vez' ? `🎤 Sua vez! Repita no seu tempo${pos}` : `⏸ Pausado${pos}`;
+  if(PL.modo!=='eco') return `<div class="leitor-box">
+    <div class="leitor-st">${st}</div>
     <div class="row wrap">
       ${PL.estado==='pausado'
         ? `<button class="btn sm" onclick="continuarLeitor()">▶ Continuar</button>`
         : `<button class="btn sm" onclick="pausarLeitor()">⏸ Pausar</button>`}
       <button class="btn sec sm" onclick="pararLeitor()">⏹ Parar</button>
-      ${PL.modo==='eco'?`<button class="btn sec sm" style="margin-left:auto" onclick="mudarTempoEco()">⏱ Tempo: ${FATORES.find(f=>f[0]===ecoFator)[1]}</button>`:''}
     </div>
+  </div>`;
+  // frase por frase: setas para voltar, repetir e avançar
+  const ultima = PL.i>=n-1;
+  return `<div class="leitor-box">
+    <div class="leitor-st ${PL.estado==='vez'?'vez':''}">${st}</div>
+    <div class="leitor-frase">${esc(f.texto)}</div>
+    <div class="leitor-nav">
+      <button class="seta" onclick="irParaFrase(-1)" ${PL.i===0?'disabled':''} title="Frase anterior">◀</button>
+      ${PL.estado==='tocando'
+        ? `<button class="btn sec sm" onclick="pausarLeitor()">⏸ Pausar</button>`
+        : `<button class="btn sec sm" onclick="continuarLeitor()">🔁 Ouvir de novo</button>`}
+      ${ultima
+        ? `<button class="btn sm" style="flex:0 0 auto" onclick="pararLeitor()">✓ Fim</button>`
+        : `<button class="seta" onclick="irParaFrase(1)" title="Próxima frase">▶</button>`}
+    </div>
+    <div class="row wrap">
+      ${SR?`<button class="btn sec sm mic" onclick="compararFala(PL.frases[PL.i].texto,document.getElementById('res_leitor'),this)">🎤 Conferir esta frase</button>`:''}
+      <button class="btn sec sm" style="margin-left:auto" onclick="pararLeitor()">⏹ Sair</button>
+    </div>
+    <div class="res" id="res_leitor"></div>
   </div>`;
 }
 function leitorDiv(id){ return `<div class="leitor" data-id="${id}">${leitorHtml(id)}</div>`; }
