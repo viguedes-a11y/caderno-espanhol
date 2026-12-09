@@ -52,6 +52,8 @@ button,input,select,textarea{font-family:'DM Sans',sans-serif;font-size:14px;col
   .tab{padding:5px 8px;font-size:12px;}
   .tab .n{min-width:16px;padding:0 4px;margin-left:3px;line-height:16px;font-size:10px;}
 }
+/* no iPhone, campos com letra menor que 16px fazem a tela ampliar sozinha ao tocar e ficar cortada */
+@media (max-width:640px){ .inp,textarea.inp,select.inp{font-size:16px;} }
 /* faixa atrás do relógio e da bateria quando o app está na tela de início do iPhone */
 body::before{content:'';position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:#0f2219;z-index:20;}
 
